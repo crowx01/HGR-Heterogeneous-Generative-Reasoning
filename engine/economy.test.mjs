@@ -37,7 +37,7 @@ const TEMPLATE = {
 };
 
 function runEconomy(args, env = {}) {
-  const result = spawnSync('node', ['/home/kali/.config/delegate-skills/economy.mjs', ...args], {
+  const result = spawnSync('node', [`${process.env.HOME}/.config/delegate-skills/economy.mjs`, ...args], {
     cwd: TEST_DIR,
     env: { ...process.env, MODELS_FILE, TEMPLATE_FILE, CONFIG_DIR: TEST_DIR, ...env },
     encoding: 'utf8'
@@ -58,6 +58,26 @@ function setup() {
 function teardown() {
   if (existsSync(TEST_DIR)) rmSync(TEST_DIR, { recursive: true, force: true });
 }
+
+// Import exported functions from economy.mjs for unit tests.
+// economy.mjs runs main() at load; stub process.exit so the CLI entry point
+// does not kill the test process (no exported function calls process.exit).
+process.env.CONFIG_DIR = TEST_DIR;
+process.env.MODELS_FILE = MODELS_FILE;
+process.env.TEMPLATE_FILE = TEMPLATE_FILE;
+const _origExit = process.exit;
+process.exit = () => {};
+const _origErr = console.error;
+console.error = () => {};
+const econ = await import('./economy.mjs');
+console.error = _origErr;
+process.exit = _origExit;
+const {
+  effectiveScore,
+  chokedId,
+  isProbationActive,
+  loadLedger,
+} = econ;
 
 describe('economy.mjs', () => {
   beforeEach(setup);
@@ -174,6 +194,33 @@ describe('economy.mjs', () => {
     strictEqual(out.model, null);
   });
 
+  test('liveness=dead models are excluded by isEligible', () => {
+    // Write a models file where the top-intel deep model has liveness=dead
+    const livenessModels = {
+      quotas: { pool_x: { window: 'daily', limit: 100 } },
+      models: [
+        { id: 'alive1', cli: 'cli1', tier: 'T1', intelligence: 95, role: 'deep', salary_dispatches: 10, quota_pool: 'pool_x', lane: 'l1', handover_to: ['alive2'], liveness: 'dead' },
+        { id: 'alive2', cli: 'cli1', tier: 'T1', intelligence: 85, role: 'deep', salary_dispatches: 10, quota_pool: 'pool_x', lane: 'l1', handover_to: [], liveness: 'alive' },
+        { id: 'nofield', cli: 'cli1', tier: 'T1', intelligence: 75, role: 'deep', salary_dispatches: 10, quota_pool: 'pool_x', lane: 'l1', handover_to: [] }
+      ]
+    };
+    const livenessFile = join(TEST_DIR, 'models.liveness.json');
+    writeFileSync(livenessFile, JSON.stringify(livenessModels, null, 2));
+    const env = { MODELS_FILE: livenessFile };
+
+    // pick should skip alive1 (liveness=dead) and return alive2
+    const res = runEconomy(['pick', '--role', 'deep', '--mission', 'test-liveness'], env);
+    strictEqual(res.status, 0);
+    const out = JSON.parse(res.stdout.trim());
+    strictEqual(out.model, 'alive2');
+
+    // nofield (no liveness field) should remain eligible
+    const res2 = runEconomy(['spend', '--model', 'nofield', '--mission', 'test-liveness'], env);
+    strictEqual(res2.status, 0);
+    const out2 = JSON.parse(res2.stdout.trim());
+    strictEqual(out2.model, 'nofield');
+  });
+
   test('choke with --pool adds all models from same quota_pool to chokes', () => {
     const res = runEconomy(['choke', '--model', 'm1', '--mission', 'test11', '--pool']);
     strictEqual(res.status, 0);
@@ -282,5 +329,88 @@ describe('economy.mjs', () => {
     strictEqual(JSON.parse(r3.stdout.trim()).model, 't2');
     const r4 = runEconomy(['spend', '--model', 't3', '--tokens', '999999', '--mission', 'test13'], env);
     strictEqual(JSON.parse(r4.stdout.trim()).model, 't3');
+  });
+
+  test('effectiveScore order-preservation at zero outcomes', () => {
+    const hi = { id: 'hi', intelligence: 90 };
+    const lo = { id: 'lo', intelligence: 50 };
+    const ledger = { outcomes: {} };
+    const sHi = effectiveScore(hi, ledger);
+    const sLo = effectiveScore(lo, ledger);
+    ok(sHi > sLo, `expected hi(${sHi}) > lo(${sLo})`);
+    ok(sHi > 0 && sHi <= 90, `expected hi score in (0,90], got ${sHi}`);
+    ok(sLo > 0 && sLo <= 50, `expected lo score in (0,50], got ${sLo}`);
+  });
+
+  test('effectiveScore monotone in feedback (accepts > zero > rejects)', () => {
+    const model = { id: 'm9', intelligence: 70 };
+    const zero = { outcomes: {} };
+    const accepted = { outcomes: { m9: { accepts: 5, rejects: 0, redos: 0 } } };
+    const rejected = { outcomes: { m9: { accepts: 0, rejects: 5, redos: 0 } } };
+    ok(effectiveScore(model, accepted) > effectiveScore(model, zero));
+    ok(effectiveScore(model, zero) > effectiveScore(model, rejected));
+  });
+
+  test('loadLedger backfills outcomes on legacy ledger', () => {
+    const mission = 'legacy-backfill';
+    writeFileSync(join(TEST_DIR, `ledger.${mission}.json`), JSON.stringify({ mission_id: mission, chokes: [], handovers: [] }));
+    const ledger = loadLedger(mission);
+    deepStrictEqual(ledger.outcomes, {});
+    rmSync(join(TEST_DIR, `ledger.${mission}.json`), { force: true });
+  });
+
+  test('feedback persists rejects to disk', () => {
+    const mission = 'fb-persist';
+    const model = 'm1';
+    const r = runEconomy(['feedback', '--mission', mission, '--model', model, '--verdict', 'reject']);
+    strictEqual(r.status, 0);
+    const ledger = JSON.parse(readFileSync(join(TEST_DIR, `ledger.${mission}.json`), 'utf8'));
+    strictEqual(ledger.outcomes[model].rejects, 1);
+    rmSync(join(TEST_DIR, `ledger.${mission}.json`), { force: true });
+  });
+
+  test('auto-choke after 3 consecutive rejects; streak resets on accept/redo', () => {
+    const model = 'm9';
+    const mission = 'fb-choke';
+    for (let i = 0; i < 3; i++) {
+      const r = runEconomy(['feedback', '--mission', mission, '--model', model, '--verdict', 'reject']);
+      strictEqual(r.status, 0);
+    }
+    const ledger = JSON.parse(readFileSync(join(TEST_DIR, `ledger.${mission}.json`), 'utf8'));
+    ok(ledger.chokes.some(e => chokedId(e) === model), `expected ${model} choked, got ${JSON.stringify(ledger.chokes)}`);
+    rmSync(join(TEST_DIR, `ledger.${mission}.json`), { force: true });
+
+    const mission2 = 'fb-choke-reset';
+    runEconomy(['feedback', '--mission', mission2, '--model', model, '--verdict', 'reject']);
+    runEconomy(['feedback', '--mission', mission2, '--model', model, '--verdict', 'reject']);
+    runEconomy(['feedback', '--mission', mission2, '--model', model, '--verdict', 'accept']);
+    runEconomy(['feedback', '--mission', mission2, '--model', model, '--verdict', 'reject']);
+    const ledger2 = JSON.parse(readFileSync(join(TEST_DIR, `ledger.${mission2}.json`), 'utf8'));
+    ok(!ledger2.chokes.some(e => chokedId(e) === model), `expected ${model} NOT choked, got ${JSON.stringify(ledger2.chokes)}`);
+    strictEqual(ledger2.outcomes[model]._streak, 1);
+    rmSync(join(TEST_DIR, `ledger.${mission2}.json`), { force: true });
+  });
+
+  test('isProbationActive within cooldown and after cooldown', () => {
+    const now = Date.now();
+    const inCooldown = { id: 'm9', probationary: true, retry_after_ts: now + 10000 };
+    const cooled = { id: 'm9', probationary: true, retry_after_ts: now - 10000 };
+    strictEqual(isProbationActive(inCooldown, now), true);
+    strictEqual(isProbationActive(cooled, now), false);
+  });
+
+  test('probation eligibility object vs plain-string choke', () => {
+    const now = Date.now();
+    const inCooldown = { id: 'm9', probationary: true, retry_after_ts: now + 10000 };
+    const cooled = { id: 'm9', probationary: true, retry_after_ts: now - 10000 };
+    strictEqual(isProbationActive(inCooldown, now), true, 'object within cooldown must block');
+    strictEqual(isProbationActive(cooled, now), false, 'object past cooldown must allow one trial');
+    strictEqual(isProbationActive('m9', now), true, 'plain-string choke must stay blocked');
+  });
+
+  test('chokedId resolves plain string and object entries', () => {
+    strictEqual(chokedId('m9'), 'm9');
+    strictEqual(chokedId({ id: 'm9', reason: 'rate_or_transient', strikes: 1 }), 'm9');
+    strictEqual(chokedId({ id: 'other', probationary: true }), 'other');
   });
 });

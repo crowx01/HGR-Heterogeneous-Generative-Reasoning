@@ -1,77 +1,177 @@
 {
-  "generated": "2026-10-28T17:06:12.799Z",
+  "generated": "2026-11-04T23:20:17.316Z",
   "pools": {
-    "cohere_trial": {
-      "status": "UP",
-      "note": "verified working this session; ~1000/mo trial",
-      "rank": 0
-    },
-    "gemini_direct": {
-      "status": "UP_THROTTLED",
-      "note": "demand-throttled (503/5m hangs); returns 200 on retry; per-model RPM/RPD, no single daily counter",
-      "rank": 1
-    },
-    "openrouter_free": {
-      "status": "EXHAUSTED",
-      "note": "live 56/50 used, 0 remaining; resets 2026-10-29T00:00:00Z (~6.9h)",
-      "rank": 3
-    },
-    "agy_antigravity": {
-      "status": "DOWN_429",
-      "note": "metered quota 429 RESOURCE_EXHAUSTED; ~5-day reset",
-      "rank": 3
-    },
     "kilo_subscription": {
       "status": "UP",
-      "note": "authenticated (Kilo Gateway oauth); free models only (kilo/kilo-auto/free). ~*-latest aliases are PAID, avoid.",
-      "rank": 2
+      "note": "authenticated (Kilo Gateway oauth); free models only (kilo/kilo-auto/free). ~*-latest aliases are PAID, avoid. (carried; CLI pool, not API-probed) (cli-checked: reachable)",
+      "rank": 2,
+      "reset": null
+    },
+    "opencode_gateway": {
+      "status": "UP",
+      "note": "(cli-checked: reachable) (cli-checked: reachable)",
+      "rank": 9,
+      "reset": null
+    },
+    "agy_antigravity": {
+      "status": "UP",
+      "note": "metered quota 429 RESOURCE_EXHAUSTED; ~5-day reset (carried; CLI pool, not API-probed) (cli-checked: reachable)",
+      "rank": 3,
+      "reset": null
+    },
+    "gemini_direct": {
+      "status": "DOWN",
+      "note": "no chat models",
+      "rank": 1,
+      "reset": null,
+      "avg_latency_ms": 854
     },
     "nvidia_nim_free": {
       "status": "UP",
-      "note": "NVIDIA NIM free dev tier; nemotron-550b inference verified.",
-      "rank": 2
+      "note": "",
+      "rank": 2,
+      "reset": null,
+      "avg_latency_ms": 1525
+    },
+    "cohere_trial": {
+      "status": "UP_THROTTLED",
+      "note": "busy (429)",
+      "rank": 0,
+      "reset": null,
+      "avg_latency_ms": 389
     },
     "sambanova_free": {
       "status": "UP_THROTTLED",
-      "note": "SambaNova free; key valid, seen 429 high-demand.",
-      "rank": 3
+      "note": "busy (429)",
+      "rank": 3,
+      "reset": null,
+      "avg_latency_ms": 8209
+    },
+    "cloudflare_free": {
+      "status": "UP",
+      "note": "",
+      "rank": 9,
+      "reset": null,
+      "avg_latency_ms": 1518
+    },
+    "openrouter_free": {
+      "status": "UP",
+      "note": "",
+      "rank": 3,
+      "reset": null,
+      "avg_latency_ms": 1167
+    }
+  },
+  "exhausted_models": {
+    "opencode/google/gemini-3.1-pro-preview": {
+      "reset": "2050-05-28T13:37:15.829Z",
+      "reason": "quota",
+      "at": "2026-10-30T19:46:37.829Z"
+    },
+    "opencode/nvidia/nemotron-3-ultra-550b-a55b:free": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-03T23:23:51.466Z"
+    },
+    "kilo/nvidia/nemotron-3-ultra-550b-a55b:free": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-02T07:49:36.983Z"
+    },
+    "aider/sambanova/gpt-oss-120b": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-03T13:30:21.063Z"
+    },
+    "aider/sambanova/MiniMax-M3.1-Flash": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-03T13:35:35.153Z"
+    },
+    "opencode/cohere/command-r-plus-08-2024": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-03T17:53:00.292Z"
+    },
+    "opencode/cohere/command-r7b-12-2024": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-03T22:22:43.202Z"
+    },
+    "opencode/cohere/tiny-aya-earth": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-03T23:00:48.423Z"
+    },
+    "opencode/cohere/command-a-03-2025": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-03T23:23:47.358Z"
+    },
+    "opencode/cohere/c4ai-aya-expanse-32b": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T15:40:35.359Z"
+    },
+    "opencode/cohere/command-r-08-2024": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T15:45:40.458Z"
+    },
+    "opencode/cohere/command-a-plus-05-2026": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T15:53:11.922Z"
+    },
+    "opencode/cohere/command-a-reasoning-08-2025": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T15:54:59.641Z"
+    },
+    "aider/nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T16:01:15.801Z"
+    },
+    "aider/sambanova/Meta-Llama-3.3-70B-Instruct": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T16:05:59.773Z"
+    },
+    "aider/nvidia_nim/minimaxai/minimax-m3.1-flash": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T16:07:50.172Z"
+    },
+    "aider/nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T16:11:33.556Z"
+    },
+    "aider/nvidia_nim/meta/muse-glimmer-30b": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T16:13:05.109Z"
+    },
+    "aider/sambanova/gemma-4-31B-it": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T16:15:25.542Z"
+    },
+    "aider/nvidia_nim/poolside/laguna-xs-2.1": {
+      "reset": null,
+      "reason": "quota",
+      "at": "2026-11-04T16:20:04.199Z"
     }
   },
   "roster": [
-    {
-      "id": "opencode/cohere/command-a-03-2025",
-      "intel": 66,
-      "tier": "T3_code",
-      "role": "code",
-      "pool": "cohere_trial",
-      "pstatus": "UP",
-      "prank": 0
-    },
-    {
-      "id": "opencode/google/gemini-3.1-pro-preview",
-      "intel": 90,
-      "tier": "T1_deep",
-      "role": "deep",
-      "pool": "gemini_direct",
-      "pstatus": "UP_THROTTLED",
-      "prank": 1
-    },
-    {
-      "id": "opencode/google/gemini-3.8-flash",
-      "intel": 72,
-      "tier": "T3_code",
-      "role": "code",
-      "pool": "gemini_direct",
-      "pstatus": "UP_THROTTLED",
-      "prank": 1
-    },
     {
       "id": "agy/claude-opus-4-6-thinking",
       "intel": 97,
       "tier": "T1_deep",
       "role": "deep",
       "pool": "agy_antigravity",
-      "pstatus": "DOWN_429",
+      "pstatus": "UP",
       "prank": 3
     },
     {
@@ -80,8 +180,53 @@
       "tier": "T1_deep",
       "role": "deep",
       "pool": "agy_antigravity",
-      "pstatus": "DOWN_429",
+      "pstatus": "UP",
       "prank": 3
+    },
+    {
+      "id": "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
+      "intel": 88,
+      "tier": "T1_deep",
+      "role": "deep",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "aider/nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+      "intel": 85,
+      "tier": "T1_deep",
+      "role": "deep",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "intel": 85,
+      "tier": "T1_deep",
+      "role": "deep",
+      "pool": "kilo_subscription",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "opencode/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "intel": 85,
+      "tier": "T1_deep",
+      "role": "deep",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/cohere/command-a-plus-05-2026",
+      "intel": 84,
+      "tier": "T2_strong",
+      "role": "analysis",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
     },
     {
       "id": "agy/gpt-oss-120b-medium",
@@ -89,89 +234,395 @@
       "tier": "T2_strong",
       "role": "analysis",
       "pool": "agy_antigravity",
-      "pstatus": "DOWN_429",
+      "pstatus": "UP",
       "prank": 3
     },
     {
-      "id": "agy/gemini-3.8-flash-high",
+      "id": "opencode/cohere/command-a-reasoning-08-2025",
+      "intel": 82,
+      "tier": "T2_strong",
+      "role": "analysis",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "aider/nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
       "intel": 80,
       "tier": "T2_strong",
       "role": "analysis",
-      "pool": "agy_antigravity",
-      "pstatus": "DOWN_429",
-      "prank": 3
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
     },
     {
-      "id": "opencode/nemotron-3-ultra-550b-a55b:free",
+      "id": "aider/sambanova/Meta-Llama-3.3-70B-Instruct",
       "intel": 78,
       "tier": "T2_strong",
       "role": "analysis",
-      "pool": "openrouter_free",
-      "pstatus": "EXHAUSTED",
+      "pool": "sambanova_free",
+      "pstatus": "UP_THROTTLED",
       "prank": 3
     },
     {
-      "id": "cline/nemotron-3-ultra-550b-a55b:free",
-      "intel": 77,
-      "tier": "T4_grind",
-      "role": "grind",
-      "pool": "openrouter_free",
-      "pstatus": "EXHAUSTED",
+      "id": "opencode/cohere/command-a-03-2025",
+      "intel": 78,
+      "tier": "T2_strong",
+      "role": "analysis",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "aider/nvidia_nim/minimaxai/minimax-m3.1-flash",
+      "intel": 74,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "aider/sambanova/MiniMax-M3.1-Flash",
+      "intel": 74,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "sambanova_free",
+      "pstatus": "UP_THROTTLED",
       "prank": 3
     },
     {
-      "id": "aider/openrouter/nemotron-3-ultra-550b-a55b:free",
-      "intel": 77,
-      "tier": "T4_grind",
-      "role": "grind",
-      "pool": "openrouter_free",
-      "pstatus": "EXHAUSTED",
-      "prank": 3
+      "id": "opencode/cohere/command-r-plus-08-2024",
+      "intel": 74,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
     },
     {
-      "id": "agy/gemini-3.8-flash-medium",
-      "intel": 70,
+      "id": "agy/gemini-3.8-flash-high",
+      "intel": 72,
       "tier": "T3_code",
       "role": "code",
       "pool": "agy_antigravity",
-      "pstatus": "DOWN_429",
-      "prank": 3
-    },
-    {
-      "id": "opencode/cohere/north-mini-code:free",
-      "intel": 60,
-      "tier": "T3_code",
-      "role": "code",
-      "pool": "openrouter_free",
-      "pstatus": "EXHAUSTED",
+      "pstatus": "UP",
       "prank": 3
     },
     {
       "id": "agy/gemini-3.8-flash-low",
-      "intel": 55,
-      "tier": "T4_grind",
-      "role": "grind",
+      "intel": 72,
+      "tier": "T3_code",
+      "role": "code",
       "pool": "agy_antigravity",
-      "pstatus": "DOWN_429",
+      "pstatus": "UP",
       "prank": 3
     },
     {
-      "id": "opencode/gemma-4-31b-it:free",
-      "intel": 50,
-      "tier": "T4_grind",
-      "role": "grind",
+      "id": "agy/gemini-3.8-flash-medium",
+      "intel": 72,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "agy_antigravity",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/cohere/c4ai-aya-expanse-32b",
+      "intel": 72,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "aider/nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "intel": 66,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "aider/nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
+      "intel": 66,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "intel": 66,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "kilo_subscription",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "kilo/nvidia/nemotron-3.5-lightning:free",
+      "intel": 66,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "kilo_subscription",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "opencode/cohere/command-r-08-2024",
+      "intel": 66,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "opencode/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "intel": 66,
+      "tier": "T3_code",
+      "role": "code",
       "pool": "openrouter_free",
-      "pstatus": "EXHAUSTED",
+      "pstatus": "UP",
       "prank": 3
     },
     {
-      "id": "kilo/kilo-auto/free",
-      "intel": 55,
+      "id": "opencode/nvidia/nemotron-3.5-lightning:free",
+      "intel": 66,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "aider/nvidia_nim/meta/muse-glimmer-30b",
+      "intel": 62,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "kilo/cohere/north-mini-code:free",
+      "intel": 62,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "kilo_subscription",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "kilo/dots-studio/dots-3-note-preview:free",
+      "intel": 62,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "kilo_subscription",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "opencode/cohere/north-mini-code-1.0",
+      "intel": 62,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "opencode/cohere/north-mini-code:free",
+      "intel": 62,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/dots-studio/dots-3-note-preview:free",
+      "intel": 62,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "aider/sambanova/gemma-4-31B-it",
+      "intel": 60,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "sambanova_free",
+      "pstatus": "UP_THROTTLED",
+      "prank": 3
+    },
+    {
+      "id": "opencode/google/gemma-4-31b-it:free",
+      "intel": 60,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/xingchen-agi/xing4.0-29b-a4b:free",
+      "intel": 60,
+      "tier": "T3_code",
+      "role": "code",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "kilo/reflection/beam-free",
+      "intel": 58,
       "tier": "T4_grind",
       "role": "grind",
       "pool": "kilo_subscription",
       "pstatus": "UP",
       "prank": 2
+    },
+    {
+      "id": "opencode/cohere/command-r7b-12-2024",
+      "intel": 56,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "opencode/cohere/command-r7b-arabic-02-2025",
+      "intel": 56,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "opencode/google/gemma-4-26b-a4b-it:free",
+      "intel": 55,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/recursive/flint-v1.0:free",
+      "intel": 55,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "aider/nvidia_nim/poolside/laguna-xs-2.1",
+      "intel": 52,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "aider/nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
+      "intel": 50,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "nvidia_nim_free",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "kilo/kilo-auto/free",
+      "intel": 50,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "kilo_subscription",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "kilo/nvidia/nemotron-3.5-super-vl:free",
+      "intel": 50,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "kilo_subscription",
+      "pstatus": "UP",
+      "prank": 2
+    },
+    {
+      "id": "opencode/nvidia/nemotron-3.5-super-vl:free",
+      "intel": 50,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/stealth/crouton-alpha",
+      "intel": 50,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/liquid/lfm-2.5-2.6b:free",
+      "intel": 42,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "openrouter_free",
+      "pstatus": "UP",
+      "prank": 3
+    },
+    {
+      "id": "opencode/cohere/tiny-aya-earth",
+      "intel": 40,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "opencode/cohere/tiny-aya-fire",
+      "intel": 40,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "opencode/cohere/tiny-aya-global",
+      "intel": 40,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
+    },
+    {
+      "id": "opencode/cohere/tiny-aya-water",
+      "intel": 40,
+      "tier": "T4_grind",
+      "role": "grind",
+      "pool": "cohere_trial",
+      "pstatus": "UP_THROTTLED",
+      "prank": 0
     }
   ]
 }

@@ -4,22 +4,22 @@
  *
  * Dispatch a self-contained brief to the Kilo CLI (`kilo run`),
  * capture the run, and write a structured result the orchestrating agent can
- * review. The orchestrator runs this one command and reads the result JSON —
+ * review. The orchestrator runs this one command and reads the result JSON -
  * every Kilo-specific mechanic lives in here, which keeps the skill
  * orchestrator-agnostic. Verified against kilo CLI v1.17.13.
  *
  * Trust posture: relay.mjs itself makes no network calls, reads or writes no
  * credentials, and sends no telemetry; it has no dependencies (Node built-ins
  * only). It shells out only to `kilo` and `git`. The `kilo` process it
- * launches does authenticate — exactly as you do at the terminal. Read this
+ * launches does authenticate - exactly as you do at the terminal. Read this
  * file before you run it.
  *
- * It deliberately does NOT commit. Committing is always the orchestrator's job —
+ * It deliberately does NOT commit. Committing is always the orchestrator's job -
  * after it reviews the diff and re-runs the project gates.
  *
  * Kilo autonomy is governed by the chosen agent, not a sandbox enum:
- *   build (default) — write-capable; edits files in the working dir headlessly.
- *   plan            — read-only; reviews/diagnoses without touching the tree.
+ *   build (default) - write-capable; edits files in the working dir headlessly.
+ *   plan            - read-only; reviews/diagnoses without touching the tree.
  * A build run passes `--auto` by default so Kilo never blocks on a permission
  * prompt no one can answer in headless mode; the orchestrator's diff review is the
  * safety net. Pass --no-auto to instead honor the agent's own permission config.
@@ -34,7 +34,7 @@
  *   --cd <dir>              Working root for Kilo (default: current directory).
  *   --lane <name>           Fleet lane from delegate-setup config (dials apply; explicit flags win).
  *   --model <name>          Model as provider/model, or provider/model#variant on kilo 2.x.
- *                           REQUIRED for a fresh run — Kilo has no
+ *                           REQUIRED for a fresh run - Kilo has no
  *                           safe default; a resumed run inherits its session's model.
  *   --agent <name>          Kilo agent (default: build). Use plan for read-only review.
  *   --read-only             Shortcut for --agent plan (review/diagnosis, no edits).
@@ -56,7 +56,7 @@
  *                           the system temp dir, so the repo under review stays clean).
  *   -h, --help              Show this help.
  *
- * Result: written to <out-dir>/result.json and summarized on stdout —
+ * Result: written to <out-dir>/result.json and summarized on stdout -
  *   status, exitCode, signal, kiloVersion, sessionId (for a later resume), finalMessage
  *   (Kilo's own report), touchedFiles (git porcelain, null if git can't report), and the
  *   paths to events.jsonl and final.txt.
@@ -66,7 +66,7 @@
  * otherwise the exit code mirrors Kilo's own (0 success, non-zero failure).
  * If the child dies on a signal, the exit code is 128 plus the signal number and
  * `result.json` records the signal.
- * Once the brief validates, `result.json` is written on every outcome —
+ * Once the brief validates, `result.json` is written on every outcome -
  * completed, failed, timeout (the --timeout watchdog fired), aborted (the relay
  * itself was killed and forwarded the kill to kilo), or
  * kilo_unavailable. An orchestrator that polls for the
@@ -311,7 +311,7 @@ function headerComment() {
   // The leading block comment doubles as --help text.
   const src = readFileSync(new URL(import.meta.url), "utf8");
   const match = src.match(/\/\*\*([\s\S]*?)\*\//);
-  if (!match) return "relay.mjs — dispatch a brief to kilo run\n";
+  if (!match) return "relay.mjs - dispatch a brief to kilo run\n";
   return match[1].replace(/^\s*\* ?/gm, "").trim() + "\n";
 }
 
@@ -346,7 +346,7 @@ function kiloVersion(probeTimeoutMs) {
     // On Windows, npm installs `kilo` as a .cmd shim; Node's CreateProcess only
     // auto-appends .exe, never .cmd, so launching it needs shell:true there or it
     // ENOENTs on a working install. POSIX is unaffected. (git installs a real
-    // git.exe and must NOT get this flag — see gitTouchedFiles.)
+    // git.exe and must NOT get this flag - see gitTouchedFiles.)
     const options = {
       encoding: "utf8",
       shell: process.platform === "win32",
@@ -365,7 +365,7 @@ function kiloVersion(probeTimeoutMs) {
         /not recognized as an internal or external command/i.test(String(error?.stderr || ""))) {
       return { version: null, error: null };
     }
-    // Anything else — a hung probe we killed, or a real non-zero exit — means kilo is
+    // Anything else - a hung probe we killed, or a real non-zero exit - means kilo is
     // installed but not usable. Reporting that as "unavailable" would send the caller
     // off to reinstall a binary that is already there.
     return { version: null, error };
@@ -375,7 +375,7 @@ function kiloVersion(probeTimeoutMs) {
 // kilo 2.x replaced the --variant flag with a provider/model#variant model value
 // (2.0.11's `run --help` documents exactly that format and ships no --variant flag);
 // 1.x still documents --variant. The preflight above already probed the version, so the
-// dial mapping gates on it. An unparseable string falls back to the 1.x mapping — the
+// dial mapping gates on it. An unparseable string falls back to the 1.x mapping - the
 // flag every kilo line has accepted so far.
 function opencodeJoinsVariant(version) {
   const match = /(\d+)(?:\.\d+)*/.exec(String(version || ""));
@@ -435,7 +435,7 @@ function buildArgv(opts, version) {
 
 function prepareRunDir(opts, brief) {
   const startedAt = new Date().toISOString();
-  // Default the run dir to system temp so the repo under review stays pristine —
+  // Default the run dir to system temp so the repo under review stays pristine -
   // the touched-files report must show only Kilo's edits, not relay's artifacts.
   const outDir = opts.outDir || join(tmpdir(), "delegate-relay", `${basename(opts.cd) || "repo"}-${timestamp()}`);
   mkdirSync(outDir, { recursive: true });
@@ -527,12 +527,12 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
   const argv = buildArgv(opts, version);
   // Pin the working root two ways: `cwd` sets the child's real directory, and PWD
   // is set explicitly because Kilo can resolve its project root from the
-  // inherited PWD env — which spawn does NOT rewrite — so without it a run could
+  // inherited PWD env - which spawn does NOT rewrite - so without it a run could
   // operate on the orchestrator's directory instead of opts.cd (and, with --auto
   // on, edit it unattended). Passing the path via env, not argv, keeps it clear of
   // shell quoting.
   // shell:true on Windows so the kilo.cmd shim resolves (see kiloVersion).
-  // Safe: the brief is fed via child.stdin below — never argv — and argv holds only
+  // Safe: the brief is fed via child.stdin below - never argv - and argv holds only
   // flag names, an agent enum, a model string, and a session id, with no shell
   // metacharacters or spaceable paths.
   const child = spawnShellLaunch("kilo", argv, {
@@ -642,7 +642,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
         cost: sawCost ? Number(totalCost.toFixed(6)) : null,
         tokens: sawTokens ? totalTokens : null,
         stderrTail: stderrTail.slice(-20),
-        error: `the relay was killed by ${sig}; kilo was terminated with it — inspect the working tree before re-dispatching`,
+        error: `the relay was killed by ${sig}; kilo was terminated with it - inspect the working tree before re-dispatching`,
       };
       const result = writeResult(abortedFields);
       printSummary(result, run.resultPath);
@@ -710,7 +710,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
     // Best-effort ledger spend, once per successful dispatch, after result.json is written.
     if (succeeded && opts.mission && opts.model && sawTokens) {
       try {
-        const economy = "/home/kali/.config/delegate-skills/economy.mjs";
+        const economy = `${process.env.HOME}/.config/delegate-skills/economy.mjs`;
         const spendArgs = ["spend", "--model", opts.model, "--mission", opts.mission,
                            "--tokens", String(totalTokens)];
         if (sawCost) spendArgs.push("--cost", String(Number(totalCost.toFixed(6))));
@@ -741,7 +741,7 @@ function main() {
   // Kilo has no safe default model (a bare `kilo run` errors), so a fresh run must name one.
   // A resumed run inherits its session's model, so --model is optional there.
   if (!opts.model && !opts.resumeLast && !opts.session) {
-    fail("no model given: pass --model provider/model — kilo has no safe default (e.g. a plan you're subscribed to, like kilo-go/kimi-k2.7-code)");
+    fail("no model given: pass --model provider/model - kilo has no safe default (e.g. a plan you're subscribed to, like kilo-go/kimi-k2.7-code)");
   }
 
   // Prepare the run dir before probing, so a preflight that times out or fails still has
@@ -760,7 +760,7 @@ function main() {
     return;
   }
   // A resumed run may inherit its session's model, but a variant can only join a model
-  // value — on 2.x there is no --variant flag to fall back to.
+  // value - on 2.x there is no --variant flag to fall back to.
   if (opts.variant && !opts.model && opencodeJoinsVariant(probe.version)) {
     fail("--variant needs --model on kilo 2.x: the variant joins the model value as provider/model#variant");
   }
@@ -776,8 +776,8 @@ function printSummary(result, resultPath) {
   const lines = [];
   lines.push("");
   lines.push(`relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  kilo ${result.kiloVersion ?? "?"}`);
-  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not an kilo error; check host memory and re-dispatch, or split the task into smaller briefs.");
-  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated kilo (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
+  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) - this is not an kilo error; check host memory and re-dispatch, or split the task into smaller briefs.");
+  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated kilo (a supervisor, the session ending, or a manual kill) - when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
   if (result.resumed) lines.push("mode: resumed existing session");
   if (result.sessionId) lines.push(`session id (resume with: --session ${result.sessionId}): ${result.sessionId}`);
   if (typeof result.cost === "number") lines.push(`cost: $${result.cost}`);
@@ -785,7 +785,7 @@ function printSummary(result, resultPath) {
   if (result.ledgerMission) lines.push(`ledger: recorded to ${result.ledgerMission}`);
   const touched = result.touchedFiles;
   if (touched === null) {
-    lines.push("touched files: git unavailable — inspect the working tree directly");
+    lines.push("touched files: git unavailable - inspect the working tree directly");
   } else {
     lines.push(`touched files: ${touched.length}`);
     for (const file of touched.slice(0, 40)) lines.push(`  ${file}`);

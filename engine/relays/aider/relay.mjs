@@ -38,6 +38,11 @@
  *                        The other half of --yes-always: Aider's
  *                        --suggest-shell-commands defaults to True, and under
  *                        --yes-always a suggestion runs on the host unread.
+ *                        This is passed by default (opts.allowShell is false).
+ *                        Passing --allow-shell omits this flag, re-enabling Aider's
+ *                        execution of shell commands (e.g. to run `tb`). Security
+ *                        note: --allow-shell defaults off; the guardrail is the
+ *                        brief + the `tb` dispatcher, not the relay.
  *   --no-gitignore       Aider otherwise writes `.aider*` into .gitignore on
  *                        startup, dirtying the tree the reviewer is about to read.
  *   --no-analytics       No telemetry from the dispatched run. Aider's own
@@ -51,6 +56,13 @@
  *                        installed, a run that hangs until the watchdog fires.
  *   --no-pretty          Plain output; colour codes would corrupt the captured report.
  *   --no-stream          Whole responses; the relay captures text, not a live view.
+ *   --no-show-model-warnings
+ *                        Aider's --show-model-warnings defaults to True and, on an
+ *                        unrecognized model, calls io.offer_url() to ask "Open URL
+ *                        for more info?". With no TTY, confirm_ask() falls through to
+ *                        its "y" default and silently opens a real browser tab on the
+ *                        host for every dispatch that hits an unknown model - which,
+ *                        across a free-model fleet, is most of them.
  *
  * Autonomy, in Aider's own terms: `--yes-always` auto-confirms every prompt, and
  * Aider has no sandbox and no permission modes. Within its file scope it edits
@@ -77,6 +89,7 @@
  *   --file <path>           Add a file to Aider's editing scope. Repeatable.
  *   --read <path>           Add a read-only context file. Repeatable.
  *   --subtree-only          Restrict Aider to the current subtree of the repo.
+ *   --allow-shell           Allow Aider to execute shell commands (default: off). Security note: re-enables Aider executing shell commands; the guardrail is the brief + the tb dispatcher, not the relay.
  *   --read-only             Dispatch as a dry run (Aider's --dry-run): no files modified.
  *   --resume-last           Restore Aider's chat history for this repo; send only the delta brief.
  *   --history-file <path>   Pin a specific chat history file (Aider's --chat-history-file).
@@ -169,6 +182,7 @@ function parseArgs(argv) {
     files: [],
     reads: [],
     subtreeOnly: false,
+    allowShell: false,
     readOnly: false,
     resumeLast: false,
     historyFile: null,
@@ -200,6 +214,7 @@ function parseArgs(argv) {
       case "--file": opts.files.push(next()); break;
       case "--read": opts.reads.push(next()); break;
       case "--subtree-only": opts.subtreeOnly = true; break;
+      case "--allow-shell": opts.allowShell = true; break;
       case "--read-only": opts.readOnly = true; flagged.add("readOnly"); break;
       case "--resume-last": opts.resumeLast = true; break;
       case "--history-file": opts.historyFile = next(); break;
@@ -401,7 +416,7 @@ function buildArgv(opts, run) {
   // the one path where a dispatched run executes a command the brief never named.
   const argv = [
     "--yes-always",
-    "--no-suggest-shell-commands",
+    ...(opts.allowShell ? [] : ["--no-suggest-shell-commands"]),
     "--no-auto-commits",
     "--no-dirty-commits",
     "--no-gitignore",
@@ -410,6 +425,7 @@ function buildArgv(opts, run) {
     "--no-detect-urls",
     "--no-pretty",
     "--no-stream",
+    "--no-show-model-warnings",
   ];
   if (opts.model) argv.push("--model", opts.model);
   if (opts.apiBase) argv.push("--openai-api-base", opts.apiBase);
@@ -614,7 +630,7 @@ function dispatchToAider(opts, run, writeResult) {
         finalMessage: assembleFinal(),
         touchedFiles: gitTouchedFiles(opts.cd),
         stderrTail: stderrTail.slice(-20),
-        error: `the relay was killed by ${sig}; aider was terminated with it — inspect the working tree before re-dispatching`,
+        error: `the relay was killed by ${sig}; aider was terminated with it - inspect the working tree before re-dispatching`,
       };
       const result = writeResult(abortedFields);
       printSummary(result, run.resultPath);
@@ -706,7 +722,7 @@ function dispatchToAider(opts, run, writeResult) {
           : modelFailure
             ? { error: `aider reported a model or endpoint failure and exited ${code}: ${modelFailure}` }
             : signal
-              ? { error: `aider was killed by ${signal} — inspect the working tree before re-dispatching` }
+              ? { error: `aider was killed by ${signal} - inspect the working tree before re-dispatching` }
               : { error: `aider exited ${code} without reporting a model or endpoint failure; see stderrTail and final.txt` }),
     });
     recordLedger(opts, result);
@@ -743,7 +759,7 @@ function main() {
 function recordLedger(opts, result) {
   try {
     if (result.status !== "completed" || !opts.mission || !opts.model) return;
-    spawnSync(process.execPath, ["/home/kali/.config/delegate-skills/economy.mjs", "spend", "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
+    spawnSync(process.execPath, [`${process.env.HOME}/.config/delegate-skills/economy.mjs`, "spend", "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
   } catch {}
 }
 
@@ -751,8 +767,8 @@ function printSummary(result, resultPath) {
   const lines = [];
   lines.push("");
   lines.push(`relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  ${result.aiderVersion ?? "aider ?"}`);
-  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not an aider error; check host memory and re-dispatch, or split the task into smaller briefs.");
-  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated aider (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
+  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) - this is not an aider error; check host memory and re-dispatch, or split the task into smaller briefs.");
+  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated aider (a supervisor, the session ending, or a manual kill) - when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
   if (result.readOnly) lines.push("mode: dry run (aider --dry-run) - no files should be modified");
   if (result.resumed) lines.push("mode: restored aider's chat history");
   const touched = result.touchedFiles;

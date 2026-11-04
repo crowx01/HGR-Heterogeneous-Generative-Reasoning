@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { inferPool, inferRole } from './infer.mjs';
 import { snapshotCritical } from './guard.mjs';
+import { markModelExhausted } from './exhaust.mjs';
+import { withFileLock } from './lock.mjs';
 
 const HELP_TEXT = `
 # consensus.mjs
@@ -22,7 +24,7 @@ const HELP_TEXT = `
 #   -h/--help        print this help, exit 0.
 `;
 
-const DSK = process.env.CONFIG_DIR || "/home/kali/.config/delegate-skills";
+const DSK = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
 const configPath = `${DSK}/config.json`;
 const economyScript = `${DSK}/economy.mjs`;
 const modelsPath = `${DSK}/models.json`;
@@ -50,24 +52,24 @@ function recordOutcome(lane, laneOutDir, result) {
     if (!failed) return;
     let blob = "";
     try { blob += readFileSync(join(laneOutDir, "events.jsonl"), "utf8"); } catch {}
-    if (result) blob += " " + (result.stderrTail || "") + " " + (result.finalMessage || "");
+    if (result) { const errStr = Array.isArray(result.error) ? result.error.join(" ") : (result.error || ""); blob += " " + (result.stderrTail || "") + " " + errStr + " " + (result.finalMessage || ""); }
     const EXHAUST = /resource.?exhausted|exceeded your current quota|free_tier.*(limit|count).{0,20}0|insufficient_quota|quota.*exceeded/i;
     const is429 = /\b429\b|too many requests/i.test(blob);
-    const ps = JSON.parse(readFileSync(`${DSK}/pool_status.json`, "utf8"));
-    ps.pools = ps.pools || {};
-    const mdl = JSON.parse(readFileSync(`${DSK}/models.json`, "utf8")).models || [];
-    const tail = (lane.model || "").split("/").pop();
-    const cur = mdl.find((m) => m.id.startsWith(lane.implementer + "/") && m.id.endsWith(tail));
-    const pool = cur && cur.quota_pool;
-    if (pool && (is429 || EXHAUST.test(blob))) {
-      const m = blob.match(/retryDelay"?\s*:\s*"?(\d+)s/i);
-      const reset = m ? new Date(Date.now() + parseInt(m[1], 10) * 1000).toISOString() : null;
-      ps.pools[pool] = { ...(ps.pools[pool] || {}), status: "EXHAUSTED", reset, note: `EXHAUSTED via dispatch ${lane.lane}${reset ? `; reset ${reset}` : ""}` };
-    } else {
-      ps.degraded_lanes = ps.degraded_lanes || {};
-      ps.degraded_lanes[lane.lane] = { reason: statusStr || "failed", implementer: lane.implementer, at: new Date().toISOString() };
-    }
-    writeFileSync(`${DSK}/pool_status.json`, JSON.stringify(ps, null, 2) + "\n");
+    return withFileLock(`${DSK}/pool_status.json.lock`, () => {
+      const ps = JSON.parse(readFileSync(`${DSK}/pool_status.json`, "utf8"));
+      ps.pools = ps.pools || {};
+      const mdl = JSON.parse(readFileSync(`${DSK}/models.json`, "utf8")).models || [];
+      const tail = (lane.model || "").split("/").pop();
+      const cur = mdl.find((m) => m.id.startsWith(lane.implementer + "/") && m.id.endsWith(tail));
+      const pool = cur && cur.quota_pool;
+      if ((is429 || EXHAUST.test(blob)) && cur) {
+        markModelExhausted(ps, cur.id, blob);
+      } else {
+        ps.degraded_lanes = ps.degraded_lanes || {};
+        ps.degraded_lanes[lane.lane] = { reason: statusStr || "failed", implementer: lane.implementer, at: new Date().toISOString() };
+      }
+      writeFileSync(`${DSK}/pool_status.json`, JSON.stringify(ps, null, 2) + "\n");
+    });
   } catch { /* best-effort */ }
 }
 
@@ -120,7 +122,7 @@ async function main() {
     }
 
     const relayPath = resolve(
-      "/home/kali/.claude/skills", laneConfig.implementer + "-delegate", "scripts", "relay.mjs"
+      `${process.env.HOME}/.claude/skills`, laneConfig.implementer + "-delegate", "scripts", "relay.mjs"
     );
 
     if (!existsSync(relayPath)) {
@@ -164,7 +166,7 @@ async function main() {
       if (pool && up(pool)) continue; // pool already usable -> leave lane as-is
       const sub = bestForRole(role);
       if (!sub) { console.warn(`ROUTE-NONE lane=${lane.lane} role=${role} all pools down`); continue; }
-      const subRelay = resolve("/home/kali/.claude/skills", sub.cli + "-delegate", "scripts", "relay.mjs");
+      const subRelay = resolve(`${process.env.HOME}/.claude/skills`, sub.cli + "-delegate", "scripts", "relay.mjs");
       if (!existsSync(subRelay)) { console.warn(`ROUTE-SWAP skipped lane=${lane.lane}: no relay for ${sub.cli}`); continue; }
       console.log(`ROUTE-SWAP lane=${lane.lane} pool=${pool || "?"} status=${pool ? ps.pools?.[pool]?.status : "unknown"}${cur ? "" : " (inferred)"} -> ${sub.id} (role ${role})`);
       lane.implementer = sub.cli;
@@ -204,7 +206,7 @@ async function main() {
     }
 
     // Economy metering (best-effort): record the dispatch against the model's quota ledger so a
-    // consensus run can't drain a shared pool invisibly. Non-fatal — a missing id/mission just means
+    // consensus run can't drain a shared pool invisibly. Non-fatal - a missing id/mission just means
     // the lane is recorded unmetered.
     let metered = false;
     const economyId = economyIdFor(lane.implementer, lane.model, modelsDb);

@@ -1,20 +1,13 @@
 import { readFileSync, writeFileSync, existsSync, openSync, closeSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { modelExhausted } from './exhaust.mjs';
+import { withFileLock } from './lock.mjs';
 
-const CONFIG_DIR = process.env.CONFIG_DIR || '/home/kali/.config/delegate-skills';
+const CONFIG_DIR = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
 const MODELS_FILE = process.env.MODELS_FILE || join(CONFIG_DIR, 'models.json');
 const TEMPLATE_FILE = process.env.TEMPLATE_FILE || join(CONFIG_DIR, 'ledger.template.json');
 
-function withLock(mission, fn) {
-  const lock = ledgerPath(mission) + '.lock';
-  const sleep = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} };
-  for (let i = 0; i < 100; i++) {
-    let fd;
-    try { fd = openSync(lock, 'wx'); } catch (e) { if (e.code !== 'EEXIST') throw e; sleep(20); continue; }
-    try { return fn(); } finally { try { closeSync(fd); } catch {} try { unlinkSync(lock); } catch {} }
-  }
-  return fn(); // lock stuck ~2s: best-effort, proceed
-}
+function withLock(mission, fn) { return withFileLock(ledgerPath(mission) + '.lock', fn); }
 
 function loadModels() {
   return JSON.parse(readFileSync(MODELS_FILE, 'utf8'));
@@ -28,7 +21,7 @@ function ledgerPath(mission) {
   return join(CONFIG_DIR, `ledger.${mission}.json`);
 }
 
-function loadLedger(mission) {
+export function loadLedger(mission) {
   const path = ledgerPath(mission);
   if (!existsSync(path)) {
     const tpl = loadTemplate();
@@ -55,13 +48,28 @@ function loadLedger(mission) {
   ledger.tokens = ledger.tokens || {};
   ledger.chokes = ledger.chokes || [];
   ledger.handovers = ledger.handovers || [];
+  ledger.outcomes = ledger.outcomes || {};
+  if (!ledger.orchestrator) {
+    ledger.orchestrator = { model: '', token_salary: null, dispatch_salary: null, tokens_used: 0, dispatches_made: 0, status: 'active' };
+  }
   return ledger;
 }
 
-function saveLedger(mission, ledger) {
+export function saveLedger(mission, ledger) {
   writeFileSync(ledgerPath(mission), JSON.stringify(ledger, null, 2));
 }
 
+export function chokedId(entry) {
+  return typeof entry === 'string' ? entry : (entry && entry.id);
+}
+
+export function isProbationActive(entry, nowMs) {
+  if (typeof entry === 'string') return true;
+  if (!entry || typeof entry !== 'object') return true;
+  if (entry.probationary !== true) return true;
+  if (typeof entry.retry_after_ts !== 'number') return true;
+  return nowMs < entry.retry_after_ts;
+}
 function parseLimit(limit) {
   if (typeof limit === 'number') return limit;
   if (typeof limit === 'string') {
@@ -71,9 +79,23 @@ function parseLimit(limit) {
   return Infinity;
 }
 
-function isEligible(model, ledger, modelsData) {
+export function isEligible(model, ledger, modelsData) {
+  try {
+    const poolStatus = JSON.parse(readFileSync(join(CONFIG_DIR, 'pool_status.json'), 'utf8'));
+    if (modelExhausted(poolStatus, model.id)) return false;
+  } catch {}
+
   if (model.tier === 'DEAD' || model.tier?.status === 'dead') return false;
-  if (ledger.chokes.includes(model.id)) return false;
+  if (model.liveness === 'dead') return false;
+  const chokeEntry = (ledger.chokes || []).find(e => chokedId(e) === model.id);
+  if (chokeEntry) {
+    if (typeof chokeEntry === 'string') return false;
+    if (chokeEntry.probationary === true && !isProbationActive(chokeEntry, Date.now())) {
+      // allow one trial
+    } else {
+      return false;
+    }
+  }
 
   const used = ledger.dispatches[model.id] || 0;
   const salary = model.salary_dispatches === 'inf' ? Infinity : (model.salary_dispatches || Infinity);
@@ -98,13 +120,50 @@ function isEligible(model, ledger, modelsData) {
   return true;
 }
 
+export function orchestratorEligible(ledger) {
+  const o = ledger?.orchestrator || {};
+  if (typeof o.token_salary === 'number' && (o.tokens_used || 0) >= o.token_salary) return false;
+  if (typeof o.dispatch_salary === 'number' && (o.dispatches_made || 0) >= o.dispatch_salary) return false;
+  return true;
+}
+
+export function orchestratorRemaining(ledger) {
+  const o = ledger?.orchestrator || {};
+  const tokens_remaining = typeof o.token_salary === 'number' ? Math.max(0, o.token_salary - (o.tokens_used || 0)) : 'inf';
+  const dispatches_remaining = typeof o.dispatch_salary === 'number' ? Math.max(0, o.dispatch_salary - (o.dispatches_made || 0)) : 'inf';
+  return { tokens_remaining, dispatches_remaining };
+}
+
+export function effectiveScore(model, ledger) {
+  const PRIOR_STRENGTH = 4;
+  const z = 1.28;
+  const intelligence = (model && typeof model.intelligence === 'number') ? model.intelligence : 50;
+  const priorMean = (model.intelligence || 50) / 100;
+  const alpha0 = priorMean * PRIOR_STRENGTH;
+  const beta0 = (1 - priorMean) * PRIOR_STRENGTH;
+  const outcomes = (ledger && ledger.outcomes && ledger.outcomes[model.id]) || {};
+  const accepts = outcomes.accepts || 0;
+  const redos = outcomes.redos || 0;
+  const rejects = outcomes.rejects || 0;
+  const successMass = accepts * 1 + redos * 0.2;
+  const failMass = rejects * 1 + redos * 0.8;
+  const alpha = alpha0 + successMass;
+  const beta = beta0 + failMass;
+  const mean = alpha / (alpha + beta);
+  const std = Math.sqrt((alpha * beta) / (((alpha + beta) ** 2) * (alpha + beta + 1)));
+  let score = 100 * (mean - z * std);
+  if (score < 0) score = 0;
+  if (score > 100) score = 100;
+  return score;
+}
+
 function roleChain(role) {
   const chain = ['deep', 'analysis', 'code', 'grind'];
   const idx = chain.indexOf(role);
   return idx >= 0 ? chain.slice(idx) : [role];
 }
 
-function pickBest(role, ledger, modelsData) {
+export function pickBest(role, ledger, modelsData) {
   const models = modelsData.models || [];
   const chain = roleChain(role);
 
@@ -113,7 +172,7 @@ function pickBest(role, ledger, modelsData) {
     if (candidates.length === 0) continue;
 
     candidates.sort((a, b) => {
-      if (b.intelligence !== a.intelligence) return b.intelligence - a.intelligence;
+      if (effectiveScore(b, ledger) !== effectiveScore(a, ledger)) return effectiveScore(b, ledger) - effectiveScore(a, ledger);
 
       const aFree = a.salary_dispatches === 'inf' || (a.quota_pool && modelsData.quotas[a.quota_pool]?.limit === '~1000/mo, 20 RPM (trial key)');
       const bFree = b.salary_dispatches === 'inf' || (b.quota_pool && modelsData.quotas[b.quota_pool]?.limit === '~1000/mo, 20 RPM (trial key)');
@@ -250,14 +309,14 @@ async function cmdChoke(args) {
   withLock(mission, () => {
     const l2 = loadLedger(mission);
     // Add target model
-    if (targetModel && !l2.chokes.includes(targetModel.id)) {
+    if (targetModel && !l2.chokes.some(e => chokedId(e) === targetModel.id)) {
       l2.chokes.push(targetModel.id);
     }
     // If --pool flag is present and target has a quota_pool, add all models from same pool
     if (pool && targetPool) {
       const poolModels = modelsData.models.filter(m => m.quota_pool === targetPool);
       for (const poolModel of poolModels) {
-        if (!l2.chokes.includes(poolModel.id)) {
+        if (!l2.chokes.some(e => chokedId(e) === poolModel.id)) {
           l2.chokes.push(poolModel.id);
         }
       }
@@ -280,6 +339,150 @@ async function cmdChoke(args) {
   console.log(JSON.stringify({ handover_to: handoverToRes }));
 }
 
+async function cmdOrchestrator(action, args) {
+  if (action === 'set') {
+    const mission = args['--mission'];
+    if (!mission) {
+      console.error('Usage: orchestrator set --mission <id> [--model <m>] [--token-salary <n>] [--dispatch-salary <n>]');
+      process.exit(1);
+    }
+    const model = args['--model'] || '';
+    const tokenSalary = args['--token-salary'] === undefined ? null : parseInt(args['--token-salary'], 10);
+    const dispatchSalary = args['--dispatch-salary'] === undefined ? null : parseInt(args['--dispatch-salary'], 10);
+    withLock(mission, () => {
+      const ledger = loadLedger(mission);
+      ledger.orchestrator = {
+        model,
+        token_salary: Number.isNaN(tokenSalary) ? null : tokenSalary,
+        dispatch_salary: Number.isNaN(dispatchSalary) ? null : dispatchSalary,
+        tokens_used: ledger.orchestrator?.tokens_used || 0,
+        dispatches_made: ledger.orchestrator?.dispatches_made || 0,
+        status: ledger.orchestrator?.status || 'active'
+      };
+      saveLedger(mission, ledger);
+    });
+    const ledger2 = loadLedger(mission);
+    console.log(JSON.stringify(ledger2.orchestrator));
+    return;
+  }
+
+  if (action === 'spend') {
+    const mission = args['--mission'];
+    if (!mission) {
+      console.error('Usage: orchestrator spend --mission <id> [--tokens <n>] [--dispatches <n>]');
+      process.exit(1);
+    }
+    const t = parseInt(args['--tokens'], 10);
+    const tokens = Number.isNaN(t) ? 0 : t;
+    let dispatches = 1;
+    if (args['--dispatches'] !== undefined) {
+      const d = parseInt(args['--dispatches'], 10);
+      dispatches = Number.isNaN(d) ? 1 : d;
+    }
+    let updated;
+    withLock(mission, () => {
+      const ledger2 = loadLedger(mission);
+      if (!ledger2.orchestrator) {
+        ledger2.orchestrator = { model: '', token_salary: null, dispatch_salary: null, tokens_used: 0, dispatches_made: 0, status: 'active' };
+      }
+      ledger2.orchestrator.tokens_used = (ledger2.orchestrator.tokens_used || 0) + tokens;
+      ledger2.orchestrator.dispatches_made = (ledger2.orchestrator.dispatches_made || 0) + dispatches;
+      saveLedger(mission, ledger2);
+      updated = ledger2;
+    });
+    const rem = orchestratorRemaining(updated);
+    console.log(JSON.stringify({ tokens_remaining: rem.tokens_remaining, dispatches_remaining: rem.dispatches_remaining, eligible: orchestratorEligible(updated) }));
+    return;
+  }
+
+  if (action === 'status') {
+    const mission = args['--mission'];
+    if (!mission) {
+      console.error('Usage: orchestrator status --mission <id>');
+      process.exit(1);
+    }
+    const ledger = loadLedger(mission);
+    const rem = orchestratorRemaining(ledger);
+    console.log(JSON.stringify({ orchestrator: ledger.orchestrator, tokens_remaining: rem.tokens_remaining, dispatches_remaining: rem.dispatches_remaining, eligible: orchestratorEligible(ledger) }));
+    return;
+  }
+
+  console.error('Usage: orchestrator <set|spend|status> [args...]');
+  process.exit(1);
+}
+
+async function cmdFeedback(args) {
+  const mission = args['--mission'];
+  const modelId = args['--model'];
+  const verdict = args['--verdict'];
+  if (!mission || !modelId || !verdict) {
+    console.error('Usage: feedback --mission <id> --model <id> --verdict <accept|redo|reject>');
+    process.exit(1);
+  }
+  const modelsData = loadModels();
+  const result = withLock(mission, () => {
+    const ledger = loadLedger(mission);
+    ledger.outcomes = ledger.outcomes || {};
+    if (!ledger.outcomes[modelId]) ledger.outcomes[modelId] = { accepts: 0, rejects: 0, redos: 0 };
+    const o = ledger.outcomes[modelId];
+    if (!o._streak) o._streak = 0;
+    if (verdict === 'accept') { o.accepts = (o.accepts || 0) + 1; o._streak = 0; }
+    else if (verdict === 'redo') { o.redos = (o.redos || 0) + 1; o._streak = 0; }
+    else if (verdict === 'reject') { o.rejects = (o.rejects || 0) + 1; o._streak = (o._streak || 0) + 1; }
+    // probation recovery/escalation
+    const chokeEntry = (ledger.chokes || []).find(e => chokedId(e) === modelId);
+    if (chokeEntry && typeof chokeEntry === 'object' && chokeEntry.probationary === true) {
+      if (verdict === 'accept') {
+        ledger.chokes = ledger.chokes.filter(e => chokedId(e) !== modelId);
+      } else {
+        // escalate
+        const strikes = (chokeEntry.strikes || 0) + 1;
+        const retry = Date.now() + Math.min(3600000, 30000 * (2 ** strikes));
+        const idx = ledger.chokes.findIndex(e => chokedId(e) === modelId);
+        ledger.chokes[idx] = { id: modelId, reason: chokeEntry.reason || 'rate_or_transient', strikes, retry_after_ts: retry, probationary: true };
+      }
+    }
+    // auto-choke on 3 consecutive rejects
+    if (verdict === 'reject' && o._streak >= 3) {
+      if (!(ledger.chokes || []).some(e => chokedId(e) === modelId)) {
+        ledger.chokes = ledger.chokes || [];
+        ledger.chokes.push(modelId);
+      }
+      ledger.handovers = ledger.handovers || [];
+      ledger.handovers.push({ from: modelId, to: null, why: 'auto_choke: 3 consecutive rejects' });
+    }
+    saveLedger(mission, ledger);
+    const model = modelsData.models.find(m => m.id === modelId);
+    const score = effectiveScore(model || { id: modelId, intelligence: 50 }, ledger);
+    return { outcomes: { accepts: o.accepts, redos: o.redos, rejects: o.rejects }, effectiveScore: score, streak: o._streak, chokes: ledger.chokes };
+  });
+  console.log(JSON.stringify({ model: modelId, ...result.outcomes, effectiveScore: result.effectiveScore, consecutive_rejects: result.streak }));
+}
+
+async function cmdProbate(args) {
+  const mission = args['--mission'];
+  const modelId = args['--model'];
+  if (!mission || !modelId) {
+    console.error('Usage: probate --model <id> --mission <id> [--strikes <n>]');
+    process.exit(1);
+  }
+  const strikesArg = args['--strikes'];
+  const result = withLock(mission, () => {
+    const ledger = loadLedger(mission);
+    ledger.chokes = ledger.chokes || [];
+    const existing = ledger.chokes.find(e => chokedId(e) === modelId);
+    const existingStrikes = existing && typeof existing === 'object' ? (existing.strikes || 0) : 0;
+    const provided = strikesArg === undefined ? null : parseInt(strikesArg, 10);
+    const strikes = Number.isNaN(provided) || provided === null ? existingStrikes + 1 : provided;
+    const retry = Date.now() + Math.min(3600000, 30000 * (2 ** strikes));
+    const entry = { id: modelId, reason: 'rate_or_transient', strikes, retry_after_ts: retry, probationary: true };
+    const idx = ledger.chokes.findIndex(e => chokedId(e) === modelId);
+    if (idx >= 0) ledger.chokes[idx] = entry; else ledger.chokes.push(entry);
+    saveLedger(mission, ledger);
+    return entry;
+  });
+  console.log(JSON.stringify(result));
+}
 async function cmdStatus(args) {
   const mission = args['--mission'];
   if (!mission) {
@@ -327,7 +530,7 @@ function parseArgs(argv) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0) {
-    console.error('Usage: economy.mjs <pick|spend|choke|status> [args...]');
+    console.error('Usage: economy.mjs <pick|spend|choke|status|orchestrator> [args...]');
     process.exit(1);
   }
   const cmd = argv[0];
@@ -338,7 +541,14 @@ async function main() {
       case 'pick': await cmdPick(args); break;
       case 'spend': await cmdSpend(args); break;
       case 'choke': await cmdChoke(args); break;
+      case 'feedback': await cmdFeedback(args); break;
+      case 'probate': await cmdProbate(args); break;
       case 'status': await cmdStatus(args); break;
+      case 'orchestrator': {
+        const action = argv[1];
+        const a = parseArgs(argv.slice(2));
+        await cmdOrchestrator(action, a); break;
+      }
       default:
         console.error(`Unknown command: ${cmd}`);
         process.exit(1);
@@ -347,6 +557,6 @@ async function main() {
     console.error(e.message);
     process.exit(1);
   }
-}
 
+}
 main();

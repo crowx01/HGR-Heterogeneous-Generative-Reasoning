@@ -1,4 +1,4 @@
-// mission.mjs — SEQUENTIAL salary+handover mission driver for the delegation economy.
+// mission.mjs - SEQUENTIAL salary+handover mission driver for the delegation economy.
 // Picks a starting model by role/intelligence/salary/pool-health, dispatches it via its relay with a
 // per-task BUDGET + COMPLETION PROTOCOL brief, and on completion/failure/429/budget-exhaustion hands
 // the work forward (HANDOFF.md accumulates) down the model's handover chain until done or stuck.
@@ -11,31 +11,41 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { snapshotCritical } from './guard.mjs';
+import { modelExhausted, markModelExhausted } from './exhaust.mjs';
+import { withFileLock } from './lock.mjs';
 
-const DIR = process.env.CONFIG_DIR || "/home/kali/.config/delegate-skills";
-const SKILLS = "/home/kali/.claude/skills";
+const DIR = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
+const SKILLS = `${process.env.HOME}/.claude/skills`;
 const QUOTA_RE = /resource.?exhausted|exceeded your current quota|insufficient_quota|quota.*exceeded|\b429\b|too many requests|rate.?limit/i;
 
 const HELP = `
-mission.mjs — sequential salary+handover mission driver.
+mission.mjs - sequential salary+handover mission driver.
 
 Usage:
   node mission.mjs --brief <file> --role <deep|analysis|code|grind> --mission <name> \\
        [--cd <dir>] [--out-dir <dir>] [--max-steps <n>] [--timeout <dur>]
 
-  --brief <file>    REQUIRED. Original task brief (text file).
+  --brief <file>    REQUIRED. Task brief (plain text OR JSON object, JSON preferred when containing output_format/output_schema).
   --role <role>     REQUIRED. Starting role: deep | analysis | code | grind.
   --mission <name>  REQUIRED. Ledger/mission label (ledger.<name>.json).
   --cd <dir>        Working root passed to each relay (default: cwd). HANDOFF.md lives here.
-  --out-dir <dir>   Where per-step dirs + MISSION_RESULT.json land (default: fresh tmp dir).
-  --max-steps <n>   Max sequential dispatches (default: 8).
-  --timeout <dur>   Passed through to each relay (e.g. "20m").
+  --out-dir <dir>   Where per-step dirs + MISSION_RESULT.json land (default: fresh tmp dir).\n  --max-steps <n>   Max sequential dispatches (default: 8).\n  --timeout <dur>   Passed through to each relay (e.g. "20m").
   -h, --help        Print this help, exit 0.
 
 Exit codes: 0 complete · 2 bad args · 3 none/stuck/incomplete.
 `;
 
-// -------- pure helpers (exercised by --self-test) --------
+// -------- pure helpers --------
+
+function loadJson(path, fallback) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch (e) {
+    if (existsSync(path)) {
+      console.error('ERROR: ' + path + ' is not valid JSON: ' + e.message);
+      process.exit(2);
+    }
+    return fallback;
+  }
+}
 
 function parseArgv(argv) {
   const a = {};
@@ -48,7 +58,6 @@ function parseArgv(argv) {
   return a;
 }
 
-// economy id -> relay --model (strip leading "<cli>/" segment).
 function stripModel(cli, id) {
   return id.replace(new RegExp("^" + cli.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/"), "");
 }
@@ -65,23 +74,48 @@ function hasSalary(model, ledger) {
   return r === "inf" || r > 0;
 }
 
-// -------- io helpers (best-effort) --------
+// -------- io helpers --------
 
-function loadJson(path, fallback) {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch (e) {
-    if (existsSync(path)) {
-      console.error('ERROR: ' + path + ' is not valid JSON: ' + e.message);
-      process.exit(2);
-    }
-    return fallback;
-  }
-}
-
+// Render brief content - supports both plain text and JSON briefs
 function loadLedger(mission) {
   const l = loadJson(join(DIR, `ledger.${mission}.json`), {});
   l.dispatches = l.dispatches || {};
   l.chokes = l.chokes || [];
   return l;
+}
+
+function renderBriefContent(briefPath) {
+  const raw = readText(briefPath);
+  if (!raw.trim()) return raw;
+  try {
+    const json = JSON.parse(raw);
+    if (typeof json === 'object' && json !== null && !Array.isArray(json)) {
+      const lines = [];
+      lines.push('BRIEF:');
+      Object.keys(json).forEach(key => {
+        const val = json[key];
+        if (typeof val === 'object' && val !== null) {
+          lines.push(`${key}:`);
+          lines.push(JSON.stringify(val, null, 2).replace(/^/gm, '  '));
+        } else {
+          lines.push(`${key}: ${JSON.stringify(val)}`);
+        }
+      });
+      if (json.output_format || json.output_schema) {
+        lines.push('');
+        lines.push('OUTPUT CONTRACT: respond with ONLY one JSON object matching this schema:');
+        if (json.output_schema) {
+          lines.push(JSON.stringify(json.output_schema, null, 2).replace(/^/gm, '  '));
+        } else {
+          lines.push('  { "content": "..." }');
+        }
+      }
+      return lines.join('\n');
+    }
+  } catch (e) {
+    // Not valid JSON or not an object - fall back to plain text
+  }
+  return raw;
 }
 
 function readText(path) {
@@ -100,8 +134,15 @@ function writeResult(outDir, obj) {
 // -------- model selection --------
 
 function upFn(poolStatus) {
-  return (pool) => {
-    const p = poolStatus.pools?.[pool];
+  return (poolOrModel, maybeModelId) => {
+    let pool = poolOrModel;
+    let modelId = maybeModelId;
+    if (typeof poolOrModel === 'object' && poolOrModel !== null) {
+      pool = poolOrModel.quota_pool;
+      modelId = poolOrModel.id;
+    }
+    if (modelId && poolStatus && modelExhausted(poolStatus, modelId)) return false;
+    const p = poolStatus && poolStatus.pools?.[pool];
     if (!p) return false;
     if (p.status === "UP" || p.status === "UP_THROTTLED") return true;
     if ((p.status === "EXHAUSTED" || p.status === "DOWN_429") && p.reset && Date.parse(p.reset) <= Date.now()) return true;
@@ -109,31 +150,29 @@ function upFn(poolStatus) {
   };
 }
 
-// Eligible + healthy: pool up, salary left, not choked. (Fallback pick applies the same filter across
-// all roles rather than up()-only — a choked/broke model is never a good START; assumption noted in report.)
-function usable(model, ledger, up) {
+function usable(model, ledger, up, poolStatus) {
   if (!model) return false;
   if (ledger.chokes.includes(model.id)) return false;
-  if (!up(model.quota_pool)) return false;
+  if (poolStatus && modelExhausted(poolStatus, model.id)) return false;
+  if (!up(model.quota_pool, model.id)) return false;
   return hasSalary(model, ledger);
 }
 
-function pickStart(role, models, ledger, up) {
+function pickStart(role, models, ledger, up, poolStatus) {
   const byIntel = (a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id);
-  const inRole = models.filter((m) => m.role === role && usable(m, ledger, up)).sort(byIntel);
+  const inRole = models.filter((m) => m.role === role && usable(m, ledger, up, poolStatus)).sort(byIntel);
   if (inRole.length) return inRole[0];
-  const any = models.filter((m) => usable(m, ledger, up)).sort(byIntel);
+  const any = models.filter((m) => usable(m, ledger, up, poolStatus)).sort(byIntel);
   return any[0] || null;
 }
 
-// Next model after a choke: honor choke's handover_to if healthy, else walk the choked model's chain.
-function nextInChain(chokedModel, chokeHandoverId, models, ledger, up) {
+function nextInChain(chokedModel, chokeHandoverId, models, ledger, up, poolStatus) {
   const byId = (id) => models.find((m) => m.id === id);
   const cand = chokeHandoverId ? byId(chokeHandoverId) : null;
-  if (usable(cand, ledger, up)) return cand;
+  if (usable(cand, ledger, up, poolStatus)) return cand;
   for (const id of chokedModel.handover_to || []) {
     const m = byId(id);
-    if (usable(m, ledger, up)) return m;
+    if (usable(m, ledger, up, poolStatus)) return m;
   }
   return null;
 }
@@ -158,7 +197,7 @@ function buildBrief(outDir, step, model, role, remaining, cd, briefPath) {
   if (prior.trim()) {
     parts.push("PRIOR HANDOFF (continue this work, do not restart):\n" + prior);
   }
-  parts.push(readText(briefPath));
+  parts.push(renderBriefContent(briefPath));
   const file = join(outDir, `attempt-step-${step}.txt`);
   writeFileSync(file, parts.join("\n\n"));
   return file;
@@ -171,6 +210,16 @@ async function dispatch(model, attemptBrief, cd, stepDir, timeout) {
   const args = [relayPath, "--brief", attemptBrief, "--cd", cd, "--out-dir", stepDir,
     "--model", stripModel(model.cli, model.id)];
   if (timeout) args.push("--timeout", timeout);
+  // Per-CLI flags so a headless dispatch can actually do the work it was sent to do:
+  // - agy: headless `agy --print` has no way to answer a permission prompt, so any tool
+  //   needing the "command" permission is auto-DENIED and the step silently produces no
+  //   output. A mission is an authorized dispatch, so skip the interactive gate.
+  // - aider: scope the repo-map to --cd's own subtree. Aider otherwise builds its map from
+  //   the nearest enclosing .git root, so a --cd pointed inside a larger repo (a monorepo
+  //   subdir) makes it scan thousands of unrelated files, flooding context and burning time.
+  if (model.cli === "agy") args.push("--dangerously-skip-permissions");
+  if (model.cli === "aider") args.push("--subtree-only");
+  if (model.cli === "aider") args.push("--allow-shell");
 
   await new Promise((resolve) => {
     try {
@@ -195,7 +244,7 @@ function spend(model, mission) {
     try {
       const lines = String(out).trim().split("\n").filter(Boolean);
       const r = JSON.parse(lines[lines.length - 1]);
-      if (r && r.model === null) return false; // economy rejected: model not eligible
+      if (r && r.model === null) return false;
     } catch { /* non-JSON output: assume spent */ }
     return true;
   } catch (e) { console.warn(`WARN spend failed for ${model.id}:`, e.message); return false; }
@@ -209,7 +258,7 @@ function choke(model, mission, why) {
     return (JSON.parse(out) || {}).handover_to || null;
   } catch (e) {
     console.warn(`WARN choke failed for ${model.id}:`, e.message);
-    return null; // fall back to in-code chain walk
+    return null;
   }
 }
 
@@ -239,18 +288,15 @@ async function main() {
   const timeout = a.timeout;
   mkdirSync(outDir, { recursive: true });
 
-  // 1. Refresh live pool status (best-effort).
   try { execFileSync("node", ["route.mjs", "--json"], { cwd: DIR, stdio: "inherit" }); }
   catch (e) { console.warn("WARN route.mjs refresh failed (using stale pool_status):", e.message); }
 
-  // 2. Load state.
   const models = loadJson(join(DIR, "models.json"), { models: [] }).models || [];
   const poolStatus = loadJson(join(DIR, "pool_status.json"), { pools: {} });
   const up = upFn(poolStatus);
   let ledger = loadLedger(mission);
 
-  // 3. Starting model.
-  let current = pickStart(role, models, ledger, up);
+  let current = pickStart(role, models, ledger, up, poolStatus);
   if (!current) {
     console.error("MISSION-NONE all pools down");
     writeResult(outDir, { mission, status: "none", role, steps: [] });
@@ -261,7 +307,6 @@ async function main() {
   let lastHandoff = null;
   const visited = new Set();
 
-  // 4. Sequential loop.
   for (let k = 1; k <= maxSteps; k++) {
     ledger = loadLedger(mission);
     visited.add(current.id);
@@ -271,14 +316,14 @@ async function main() {
     const attemptBrief = buildBrief(outDir, k, current, role, remaining, cd, briefPath);
     const hBefore = handoffMtime(cd);
 
-    const spendOk = spend(current, mission); // (c) record dispatch; false => economy rejected (ineligible)
-    ledger = loadLedger(mission); // reflect the spend for budget accounting
+    const spendOk = spend(current, mission);
+    ledger = loadLedger(mission);
     const ineligible = !spendOk;
 
     const stepDir = join(outDir, `step-${k}-${current.cli}`);
     let result;
     if (ineligible) {
-      result = { status: "ineligible", finalMessage: "" }; // skip dispatch; hand over below
+      result = { status: "ineligible", finalMessage: "" };
     } else {
       const _g = snapshotCritical(cd);
       result = await dispatch(current, attemptBrief, cd, stepDir, timeout);
@@ -301,10 +346,9 @@ async function main() {
         - (ledger.dispatches?.[current.id] || 0);
     const budgetDone = remAfter <= 0;
     const incomplete = /(^|\n)\s*INCOMPLETE\s*(\n|$)/.test(finalMessage) || freshHandoff;
+    const exhausted = modelExhausted(poolStatus, current.id);
 
     const stepRec = { step: k, model: current.id, cli: current.cli, status, exitCode };
-
-    // (f) decide. Completion wins.
     if (/(^|\n)\s*MISSION_COMPLETE\s*(\n|$)/.test(finalMessage)) {
       stepRec.outcome = "complete";
       steps.push(stepRec);
@@ -313,10 +357,10 @@ async function main() {
       process.exit(0);
     }
 
-    if (failed || quota || budgetDone || incomplete || ineligible) {
+    if (failed || quota || budgetDone || incomplete || ineligible || exhausted) {
       const reason = ineligible ? "economy ineligible (budget/pool/cost cap)"
         : failed ? (status || `exit ${exitCode}`)
-        : quota ? "quota/429"
+        : (quota || exhausted) ? "quota/429"
         : budgetDone ? "salary exhausted"
         : "incomplete";
       stepRec.outcome = "handover";
@@ -324,7 +368,6 @@ async function main() {
       steps.push(stepRec);
       console.log(`handover from ${current.id}: ${reason}`);
 
-      // Archive progress so the chain accumulates context.
       if (existsSync(join(cd, "HANDOFF.md"))) {
         try {
           const archive = join(cd, `HANDOFF.step-${k}.md`);
@@ -332,9 +375,21 @@ async function main() {
         } catch (e) { console.warn("WARN HANDOFF.md archive failed:", e.message); }
       }
 
+      if (quota || reason === "quota/429") {
+        try {
+          const psPath = join(DIR, "pool_status.json");
+          withFileLock(join(DIR, 'pool_status.json.lock'), () => {
+            const ps = loadJson(psPath, { pools: {} });
+            markModelExhausted(ps, current.id, blob);
+            writeFileSync(psPath, JSON.stringify(ps, null, 2) + "\n");
+          });
+          markModelExhausted(poolStatus, current.id, blob);
+        } catch (e) { console.warn("WARN failed to update pool_status on quota:", e.message); }
+      }
+
       const chokeHandover = choke(current, mission, reason);
-      ledger = loadLedger(mission); // chokes list now includes current
-      const next = nextInChain(current, chokeHandover, models, ledger, up);
+      ledger = loadLedger(mission);
+      const next = nextInChain(current, chokeHandover, models, ledger, up, poolStatus);
       lastHandoff = { from: current.id, chokeHandover, to: next ? next.id : null, reason };
 
       if (!next || visited.has(next.id)) {
@@ -346,19 +401,17 @@ async function main() {
       continue;
     }
 
-    // (continue) ran, not complete, not failed, salary remains -> same model next iteration.
     stepRec.outcome = "continue";
     steps.push(stepRec);
     console.log(`continue with ${current.id} (salary left ${remAfter})`);
   }
 
-  // 5. Max steps exhausted.
   console.error("MISSION-INCOMPLETE: max steps");
   writeResult(outDir, { mission, status: "incomplete", steps, lastHandoff });
   process.exit(3);
 }
 
-// -------- self-check (no dispatch, no quota) --------
+// -------- self-test --------
 
 function selfTest() {
   const assert = (c, m) => { if (!c) { console.error("SELF-TEST FAIL:", m); process.exit(1); } };
@@ -379,8 +432,25 @@ function selfTest() {
   const l0 = { dispatches: {}, chokes: [] };
   assert(pickStart("deep", models, l0, up).id === "d1", "pickStart skips down pool for lower-intel up");
   assert(pickStart("grind", models, l0, up).id === "d1", "pickStart falls back cross-role to best up by intel");
-  // choke handover points at a down pool -> walk chain to c1
   assert(nextInChain(models[0], "d2", models, { dispatches: {}, chokes: ["d1"] }, up).id === "c1", "nextInChain walks past down");
+  const psEx = { pools: { P_UP: { status: "UP" } }, exhausted_models: { d1: { reset: new Date(Date.now() + 3600000).toISOString(), reason: "quota" } } };
+  const upEx = upFn(psEx);
+  assert(pickStart("deep", models, l0, upEx, psEx).id === "c1", "pickStart skips exhausted d1 and falls back cross-role to c1");
+  assert(pickStart("code", models, l0, upEx, psEx).id === "c1", "pickStart picks non-exhausted sibling c1 in P_UP");
+
+  // Test JSON brief rendering
+  const tmpDir = tmpdir();
+  const plainPath = join(tmpDir, 'plain.txt');
+  writeFileSync(plainPath, 'Plain text content');
+  assert(renderBriefContent(plainPath) === 'Plain text content', 'renderBriefContent plain text unchanged');
+
+  const jsonPath = join(tmpDir, 'json.txt');
+  const jsonContent = '{"mission":"test","output_format":"json","output_schema":{"type":"object"}}';
+  writeFileSync(jsonPath, jsonContent);
+  const rendered = renderBriefContent(jsonPath);
+  assert(rendered.includes('OUTPUT CONTRACT'), 'JSON brief renders OUTPUT CONTRACT');
+  assert(rendered.includes('output_schema'), 'JSON brief shows schema fields');
+
   console.log("SELF-TEST OK");
   process.exit(0);
 }

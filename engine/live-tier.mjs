@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// live-tier.mjs — live tiering engine for the delegation economy.
+// live-tier.mjs - live tiering engine for the delegation economy.
 // Enumerates free models across keyed providers + CLI-native catalogs, probes each with a test
 // prompt, drops paid imposters / non-serving phantoms, scores intelligence (rubric + param-size),
 // tiers by intelligence, derives salary from quota, builds cross-pool fallback chains, and writes
@@ -8,12 +8,37 @@
 // Keys are read from the aider env file at runtime (never passed on a command line), so running this
 // via a delegate brief leaks no secrets. Usage: node live-tier.mjs [--no-probe] [--dry]
 import fs from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const DIR = process.env.CONFIG_DIR || '/home/kali/.config/delegate-skills';
-const ENVFILE = '/home/kali/.config/aider/providers.env';
-const NOPROBE = process.argv.includes('--no-probe');
-const DRY = process.argv.includes('--dry');
+const DIR = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
+const ENVFILE = `${process.env.HOME}/.config/aider/providers.env`;
+// IS_MAIN: true only when run directly (`node live-tier.mjs`), false when imported.
+// Importing this module must have NO side effects - no network probe, no file writes.
+// (2026-11-05: a test harness that `import`ed this module ran the probe + would have
+// rewritten the live roster in-process, a vector the Bash deny-gate cannot see. Forcing
+// NOPROBE+DRY on import closes it at the source; direct `node live-tier.mjs` is unchanged.)
+const IS_MAIN = (() => {
+  try {
+    const self = fs.realpathSync(fileURLToPath(import.meta.url));
+    const invoked = process.argv[1] ? fs.realpathSync(process.argv[1]) : '';
+    return self === invoked;
+  } catch { return false; }
+})();
+const NOPROBE = process.argv.includes('--no-probe') || !IS_MAIN;
+const DRY = process.argv.includes('--dry') || !IS_MAIN;
+
+// writeRoster - models.json is held chattr +i (immutable) as a last-resort OS guard against any
+// in-process roster write that is NOT this engine entrypoint (a bespoke node script, errant code).
+// Only this function lifts the bit, writes, and re-locks. Best-effort: on a box without passwordless
+// sudo/chattr it degrades to a plain write (fail-open, so the engine never breaks), and it always
+// tries to re-lock in finally so a mid-write crash can't leave the roster permanently writable.
+function writeRoster(path, data) {
+  const q = JSON.stringify(path);
+  try { execSync(`sudo -n chattr -i ${q}`, { stdio: 'ignore' }); } catch {}
+  try { fs.writeFileSync(path, data); }
+  finally { try { execSync(`sudo -n chattr +i ${q}`, { stdio: 'ignore' }); } catch {} }
+}
 const STATUS = process.argv.includes('--status');
 const PROMPT = 'Reply with the single word PONG';
 
@@ -73,15 +98,47 @@ function keep(status, text) {
   if (status === 429 || THROTTLE.test(s)) return true;                        // free but busy -> keep
   return false;                                                               // auth/other -> drop
 }
+// ---- classify a CLI probe result for per-model liveness ----
+export function classifyCliProbe(stdout, stderr, requestedId) {
+  const combined = (stdout || '') + '\n' + (stderr || '');
+  // exit 0 with substantive output → alive
+  if ((stdout || '').trim().length > 0 && !/Model not found|Unexpected server error|UnknownError|Internal server error/i.test(combined)) return 'alive';
+  // "Model not found" with a DIFFERENT suggestion → dead
+  const mnf = combined.match(/Model not found.*?Did you mean:\s*(\S+)/is);
+  if (mnf) {
+    const suggested = mnf[1].replace(/^['"]+/, '').replace(/[?'".]+$/, '');
+    if (suggested && suggested !== requestedId) return 'dead';
+    // suggestion equals input → transient (kilo 500 pattern)
+    return 'transient';
+  }
+  // Explicit server errors → transient
+  if (/Unexpected server error|UnknownError|Internal server error|5\d\d/i.test(combined)) return 'transient';
+  // Rate limit / quota → transient
+  if (/rate.?limit|too many|429|quota|throttl/i.test(combined)) return 'transient';
+  // Anything else ambiguous → transient (fail safe)
+  return 'transient';
+}
+
 const oaiProbe = (base, key, model) => getJSON(`${base}/chat/completions`, { authorization: `Bearer ${key}` }, 'POST', { model, messages: [{ role: 'user', content: PROMPT }], max_tokens: 8 });
 
 // ---- `--status`: cheap pool-availability scan (ONE generate-probe per POOL, parallel). ----
 // Short-circuits before the expensive per-model PONG loop; writes ONLY pool_status.json.
 if (STATUS) {
+  const { markModelExhausted, pruneExhausted } = await import('./exhaust.mjs');
+  const { withFileLock } = await import('./lock.mjs');
   const EXHAUST = /resource.?exhausted|exceeded your current quota|free_tier.*(limit|count).{0,20}0|quota.*exceeded|insufficient_quota|daily limit|monthly limit|out of (credits|quota|tokens)|no (remaining|credits)|limit.{0,6}:\s*0/i;
   const STATUS_ORD = { T1_deep: 0, T2_strong: 1, T3_code: 2, T4_grind: 3 };
   const prev = fs.existsSync(`${DIR}/pool_status.json`) ? JSON.parse(fs.readFileSync(`${DIR}/pool_status.json`, 'utf8')) : { pools: {} };
   const prevPools = prev.pools || {};
+
+  const out = {
+    generated: new Date().toISOString(),
+    pools: {},
+    exhausted_models: { ...(prev.exhausted_models || {}) },
+    roster: []
+  };
+  pruneExhausted(out);
+  const poolStatus = out.pools;
 
   // Known-good models per pool from the last full re-tier: probe the TOP-intel one (the model routing
   // most wants), so we (a) never false-DOWN on a bad list[0] pick and (b) catch per-model exhaustion
@@ -121,10 +178,8 @@ if (STATUS) {
 
   function oaiTimed(base, key, model, to) { return getJSON(`${base}/chat/completions`, { authorization: `Bearer ${key}` }, 'POST', { model, messages: [{ role: 'user', content: PROMPT }], max_tokens: 8 }, to); }
 
-  const poolStatus = {};
   // CLI-native pools (kilo/opencode/agy): liveness = their own CLI `models` list (token-free, no API
-  // probe). List OK -> reachable -> UP, EXCEPT keep a known quota-exhaustion (DOWN_429/EXHAUSTED) until
-  // its reset passes (a CLI list succeeds even when the account's dispatch quota is spent, e.g. agy).
+  // probe). Reachable CLI pool is UP; per-model quota is tracked in exhausted_models.
   // Always emit an entry so every model's pool is judgeable (fixes opencode_gateway being unroutable).
   const CLI_POOLS = [
     ['kilo_subscription', 'kilo models'],
@@ -137,8 +192,7 @@ if (STATUS) {
     let live = false;
     try { live = (execSync(cmd, { encoding: 'utf8', timeout: 20000 }) || '').trim().length > 0; } catch {}
     if (!live) { poolStatus[p] = { ...pv, status: 'DOWN', note: `${baseNote} (cli-checked: list failed)`.trim(), rank: pv.rank ?? 9, reset: pv.reset ?? null }; continue; }
-    const quotaHeld = (pv.status === 'DOWN_429' || pv.status === 'EXHAUSTED') && !!pv.reset && Date.parse(pv.reset) > Date.now();
-    poolStatus[p] = { ...pv, status: quotaHeld ? pv.status : 'UP', note: `${baseNote} (cli-checked: reachable${quotaHeld ? '; quota held' : ''})`.trim(), rank: pv.rank ?? 9, reset: quotaHeld ? pv.reset ?? null : null };
+    poolStatus[p] = { ...pv, status: 'UP', note: `${baseNote} (cli-checked: reachable)`.trim(), rank: pv.rank ?? 9, reset: null };
   }
 
   await Promise.all(defs.map(async ([pool, cli, listUrl, listHeaders, extract, toId, probe]) => {
@@ -161,10 +215,11 @@ if (STATUS) {
     let status, reset = null, note = '';
     if (pr.status === 200 && txt.trim()) { status = 'UP'; }
     else if (pr.status === 429 && EXHAUST.test(txt)) {
-      status = 'EXHAUSTED';
-      const m = txt.match(/retryDelay"?\s*:\s*"?(\d+)s/i);
-      reset = m ? new Date(Date.now() + parseInt(m[1], 10) * 1000).toISOString() : null;
-      note = reset ? `quota exhausted; reset ${reset}` : 'quota exhausted';
+      status = 'UP_THROTTLED';
+      const probedModelId = fleetId(pool, cli, probeRaw);
+      markModelExhausted(out, probedModelId, txt);
+      const mEx = out.exhausted_models?.[probedModelId];
+      note = mEx?.reset ? `quota exhausted for ${probedModelId}; reset ${mEx.reset}` : `quota exhausted for ${probedModelId}`;
     }
     else if (pr.status === 429 || pr.status === 503 || THROTTLE.test(txt)) { status = 'UP_THROTTLED'; note = `busy (${pr.status})`; }
     else if (pr.status === 401 || pr.status === 403 || pr.status === 0) { status = 'DOWN'; note = `probe ${pr.status || 'neterr'}`; }
@@ -186,8 +241,10 @@ if (STATUS) {
     roster.sort((a, b) => (STATUS_ORD[a.tier] - STATUS_ORD[b.tier]) || (b.intel - a.intel) || a.id.localeCompare(b.id));
   } catch {}
 
-  const out = { generated: new Date().toISOString(), pools: poolStatus, roster };
-  if (!DRY) fs.writeFileSync(`${DIR}/pool_status.json`, JSON.stringify(out, null, 2) + '\n');
+  out.generated = new Date().toISOString();
+  out.pools = poolStatus;
+  out.roster = roster;
+  if (!DRY) withFileLock(`${DIR}/pool_status.json.lock`, () => { try { const cur = JSON.parse(fs.readFileSync(`${DIR}/pool_status.json`, 'utf8')); if (cur && cur.exhausted_models) { out.exhausted_models = { ...cur.exhausted_models, ...out.exhausted_models }; pruneExhausted(out); } } catch {} fs.writeFileSync(`${DIR}/pool_status.json`, JSON.stringify(out, null, 2) + '\n'); });
   const summary = Object.entries(poolStatus).map(([k, v]) => `${k}:${v.status}`).join(' ');
   console.log(`STATUS SCAN${DRY ? ' (dry)' : ''} | ${summary}`);
   process.exit(0);
@@ -250,6 +307,68 @@ try { const out = execSync('agy models', { encoding: 'utf8', timeout: 60000 });
   console.log('agy_antigravity ->', ids.length);
 } catch (e) { console.log('agy ERR', e.message.slice(0, 60)); }
 
+// ---- per-model liveness probing for CLI-native pools ----
+const modelsPath = `${DIR}/models.json`;
+let mjLive;
+try { mjLive = JSON.parse(fs.readFileSync(modelsPath, 'utf8')); } catch { mjLive = null; }
+
+if (!NOPROBE) {
+  if (mjLive && mjLive.models) {
+    const now = Date.now();
+    const STALE_MS = 24 * 3600 * 1000;
+    const needsProbe = (m) => {
+      if (!m.lastVerified) return true;
+      return (now - Date.parse(m.lastVerified)) > STALE_MS;
+    };
+    // CLI probe commands per pool
+    const cliProbeCmd = {
+      kilo_subscription: (modelId) => {
+        // modelId is like "kilo/kilo-auto/free" → strip "kilo/" prefix
+        const stripped = modelId.replace(/^kilo\//, '');
+        return ['kilo', ['run', '-m', stripped, '--pure', PROMPT]];
+      },
+      agy_antigravity: (modelId) => {
+        return ['agy', ['-p', '--model', modelId, PROMPT]];
+      },
+      // opencode_gateway: no single-shot model-specific probe available; skip
+    };
+    for (const [pool, cmdFn] of Object.entries(cliProbeCmd)) {
+      const targets = mjLive.models.filter(m => m.quota_pool === pool && needsProbe(m));
+      if (!targets.length) continue;
+      let idx = 0;
+      const probeWork = async () => {
+        while (idx < targets.length) {
+          const m = targets[idx++];
+          const [cmd, args] = cmdFn(m.id);
+          let stdout = '', stderr = '';
+          try {
+            const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 30000 });
+            stdout = r.stdout || '';
+            stderr = r.stderr || '';
+          } catch (e) {
+            stderr = e.message || '';
+          }
+          const cliId = pool === 'kilo_subscription' ? m.id.replace(/^kilo\//, '') : m.id;
+          const verdict = classifyCliProbe(stdout, stderr, cliId);
+          // Write result: do not downgrade alive→transient
+          if (verdict === 'dead') {
+            m.liveness = 'dead';
+          } else if (verdict === 'alive') {
+            m.liveness = 'alive';
+          } else {
+            // transient: keep prior liveness if it was 'alive'
+            if (m.liveness !== 'alive') m.liveness = verdict;
+          }
+          m.lastVerified = new Date().toISOString();
+          console.log(`  probe ${m.id} → ${m.liveness}`);
+        }
+      };
+      const PROBE_CONC = 6;
+      await Promise.all(Array.from({ length: Math.min(PROBE_CONC, targets.length) }, probeWork));
+    }
+  }
+}
+
 // ---- write free_models.json ----
 const free = { version: 'free-models.v1', generated: new Date().toISOString(),
   note: 'Live-tiered by live-tier.mjs: enumerated + probed; imposters/phantoms dropped; kept answered+throttled.', pools };
@@ -262,6 +381,14 @@ function fleetId(pool, cli, raw) {
   if (raw.startsWith(cli + '/')) return raw;
   return `${cli}/${raw}`;
 }
+const livenessMap = new Map();
+if (mjLive && Array.isArray(mjLive.models)) {
+  for (const m of mjLive.models) {
+    if (m && m.id && (m.liveness !== undefined || m.lastVerified !== undefined)) {
+      livenessMap.set(m.id, { liveness: m.liveness, lastVerified: m.lastVerified });
+    }
+  }
+}
 const models = [];
 const seen = new Set();
 for (const [pool, v] of Object.entries(pools)) {
@@ -269,7 +396,13 @@ for (const [pool, v] of Object.entries(pools)) {
   for (const mm of v.models) {
     const id = fleetId(pool, cli, mm.id); if (seen.has(id)) continue; seen.add(id);
     const intel = score(id); const [tier, role] = tierOf(intel);
-    models.push({ id, cli, tier, intelligence: intel, role, salary_dispatches: SALARY[pool] || 6, quota_pool: pool, lane: pool, handover_to: [], note: 'live-tiered', cost_salary_usd: 0.01 });
+    const mObj = { id, cli, tier, intelligence: intel, role, salary_dispatches: SALARY[pool] || 6, quota_pool: pool, lane: pool, handover_to: [], note: 'live-tiered', cost_salary_usd: 0.01 };
+    const prev = livenessMap.get(id);
+    if (prev) {
+      if (prev.liveness !== undefined) mObj.liveness = prev.liveness;
+      if (prev.lastVerified !== undefined) mObj.lastVerified = prev.lastVerified;
+    }
+    models.push(mObj);
   }
 }
 const ORD = { T1_deep: 0, T2_strong: 1, T3_code: 2, T4_grind: 3 };
@@ -287,7 +420,7 @@ for (const mod of models) {
 // preserve the existing quotas/tiers/cost_model header; swap the models array
 const mj = JSON.parse(fs.readFileSync(`${DIR}/models.json`, 'utf8'));
 mj.models = models;
-if (!DRY) fs.writeFileSync(`${DIR}/models.json`, JSON.stringify(mj, null, 2) + '\n');
+if (!DRY) writeRoster(`${DIR}/models.json`, JSON.stringify(mj, null, 2) + '\n');
 
 const t = {}; for (const x of models) t[x.tier] = (t[x.tier] || 0) + 1;
 const totalFree = Object.values(pools).reduce((a, p) => a + (p.count || 0), 0);

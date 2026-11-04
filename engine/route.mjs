@@ -1,12 +1,13 @@
-// route.mjs — pre-dispatch brain for the delegation economy.
+// route.mjs - pre-dispatch brain for the delegation economy.
 // Refreshes live pool status (cheap scan always; full re-tier only when >6h stale), then emits the
 // best UP model per role, or resolves a specific role/lane (auto-substituting a down lane's pool).
 // Usage: node route.mjs [--role deep|analysis|code|grind] [--lane <laneName>] [--json] [--no-refresh]
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { inferPool, inferRole } from './infer.mjs';
+import { modelExhausted } from './exhaust.mjs';
 
-const DIR = process.env.CONFIG_DIR || '/home/kali/.config/delegate-skills';
+const DIR = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
 const REFRESH_THRESHOLD = 6 * 3600 * 1000; // 6h: full PONG re-tier only when pool_status older than this
 const ORD = { T1_deep: 0, T2_strong: 1, T3_code: 2, T4_grind: 3 };
 
@@ -58,7 +59,7 @@ function main() {
 
   const bestByRole = {};
   for (const role of ['deep', 'analysis', 'code', 'grind']) {
-    const up_models = models.filter((m) => m.role === role && up(m.quota_pool));
+    const up_models = models.filter((m) => m.role === role && up(m.quota_pool) && !modelExhausted(poolStatus, m.id));
     up_models.sort((a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id));
     bestByRole[role] = up_models[0] || null;
   }
@@ -81,7 +82,8 @@ function main() {
     // cur may be null when config.json has drifted from a re-tiered models.json: infer pool + role.
     const pool = cur ? cur.quota_pool : inferPool(lc.implementer, lc.model);
     const role = cur ? cur.role : inferRole(args.lane);
-    if (pool && up(pool)) { console.log(cur ? cur.id : `${lc.implementer}/${lc.model}`); return; }
+    const isExhausted = cur ? modelExhausted(poolStatus, cur.id) : modelExhausted(poolStatus, `${lc.implementer}/${lc.model}`);
+    if (pool && up(pool) && !isExhausted) { console.log(cur ? cur.id : `${lc.implementer}/${lc.model}`); return; }
     const sub = bestByRole[role] || bestByRole.deep;
     if (!sub) { console.error(`ROUTE-NONE role=${role} all pools down`); process.exit(3); }
     console.error(`ROUTE-SWAP lane=${args.lane} pool=${pool || '?'} status=${pool ? poolStatus.pools?.[pool]?.status : 'unknown'}${cur ? '' : ' (inferred)'} -> ${sub.id} (role ${role})`);

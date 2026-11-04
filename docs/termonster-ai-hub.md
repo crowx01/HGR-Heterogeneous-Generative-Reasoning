@@ -1,4 +1,4 @@
-# termonster AI Hub — what we imported into the fleet
+# termonster AI Hub - what we imported into the fleet
 
 Source read: `/usr/bin/termonster` v0.3.3, `~/.config/termonster/` (settings.json, usage.jsonl,
 engine.json, agents/), and `termonster mcp` tools/list. This is the part of the AI Hub worth
@@ -58,9 +58,9 @@ Opus reviews + lands
 The AI Hub's `ai.order` is the same shape as our `handover_to[]`: an ordered chain that ends at a
 paid API, with a free local hop just before it. We already had the chain; the Hub confirms the
 ordering principle (local before paid) and the health-check-on-add idea (its "Models and API
-services" checks a provider is reachable when you add it — that is our `pool_status.status`).
+services" checks a provider is reachable when you add it - that is our `pool_status.status`).
 
-## 4. Salary implementation — the real import
+## 4. Salary implementation - the real import
 
 Our `economy.mjs` gates purely on **dispatch count**:
 
@@ -71,7 +71,7 @@ canAfford = !choked && (dispatches[model] < salary_dispatches)
 It is blind to how expensive a dispatch is. The Hub's `usage.jsonl` tracks the thing we are blind
 to: **actual $ cost per call, cache-aware**. The decisive observation:
 
-> one Opus "hi" cost **$0.30**, almost entirely from **30411 cacheWrite tokens** — `cacheWrite`
+> one Opus "hi" cost **$0.30**, almost entirely from **30411 cacheWrite tokens** - `cacheWrite`
 > dominates cost, not `in`/`out`.
 
 So a single deep-tier dispatch can cost 50x a code-tier one, and a count wall cannot see it.
@@ -83,7 +83,7 @@ So a single deep-tier dispatch can cost 50x a code-tier one, and a count wall ca
   (optional, per model; `models.json -> cost_model` holds the provenance and fields).
 - `status` reports `cost_spent` alongside dispatch count.
 
-This gives the fleet a cost cap per model per mission, in dollars, on top of the count cap — which
+This gives the fleet a cost cap per model per mission, in dollars, on top of the count cap - which
 is what the Hub's ledger does and our engine does not.
 
 ### Zero-dollar policy

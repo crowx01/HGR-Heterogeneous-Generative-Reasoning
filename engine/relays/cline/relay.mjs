@@ -5,14 +5,14 @@
  * Dispatch a self-contained brief to the Cline coding agent CLI (`cline --json -v`),
  * capture the JSON event stream, and write a structured result the orchestrating
  * agent can review. The orchestrator runs this one command and reads the result
- * JSON — every cline-specific mechanic lives in here, which keeps the skill
+ * JSON - every cline-specific mechanic lives in here, which keeps the skill
  * orchestrator-agnostic.
  *
  * Trust posture: relay.mjs itself makes no network calls, reads or writes no
  * credentials, and sends no telemetry; it has no dependencies (Node built-ins
  * only). It shells out only to `cline` and `git` (plus `where.exe` / `taskkill`
- * on Windows) — and to `node` for the delegate-setup lane resolver when `--lane`
- * is used. The `cline` process it launches does authenticate — exactly as you do
+ * on Windows) - and to `node` for the delegate-setup lane resolver when `--lane`
+ * is used. The `cline` process it launches does authenticate - exactly as you do
  * at the terminal. Read this file before you run it.
  *
  * The brief is streamed to cline on stdin. Current Cline JSON mode checks for
@@ -20,7 +20,7 @@
  * positional instruction and keeps the full brief out of argv.
  *
  * It deliberately does NOT commit. Committing is always the orchestrator's job
- * — after it reviews the diff and re-runs the project gates.
+ * - after it reviews the diff and re-runs the project gates.
  *
  * Autonomy: the relay explicitly sets Cline's `--auto-approve` (true in act
  * mode, false with `--plan`). Plan mode can request a switch to act mode, so
@@ -53,7 +53,7 @@
  *                           under the system temp dir).
  *   -h, --help              Show this help.
  *
- * Result: written to <out-dir>/result.json and summarized on stdout —
+ * Result: written to <out-dir>/result.json and summarized on stdout -
  *   status, exitCode, signal, clineVersion, sessionId, finalMessage (cline's own
  *   report, from run_result.text), requested/actual provider and model, usage,
  *   finishReason, touchedFiles (git porcelain, null if git cannot report),
@@ -66,7 +66,7 @@
  * except a run_result whose finishReason is not "completed" exits 1 even if
  * cline exits 0. If the child dies on a signal, the exit code is 128 plus the
  * signal number and `result.json` records the signal. Once the brief validates,
- * `result.json` is written on every outcome — completed, failed, timeout (the
+ * `result.json` is written on every outcome - completed, failed, timeout (the
  * --timeout watchdog fired, or the bounded --version preflight hung), aborted
  * (the relay itself was killed and forwarded the kill to cline), or
  * cline_unavailable.
@@ -615,7 +615,7 @@ function dispatchToCline(opts, brief, run, writeResult) {
   });
 
   // A fast-exiting cline (usage error, crashed startup) closes the pipe before
-  // the write; swallow EPIPE here — the exit code reports the failure.
+  // the write; swallow EPIPE here - the exit code reports the failure.
   child.stdin.on("error", () => {});
   child.stdin.end(brief);
 
@@ -668,7 +668,7 @@ function dispatchToCline(opts, brief, run, writeResult) {
         finalMessage: assembleFinal(),
         touchedFiles: gitTouchedFiles(opts.cd),
         stderrTail: stderrTail.slice(-20),
-        error: `the relay was killed by ${sig}; cline was terminated with it — inspect the working tree before re-dispatching`,
+        error: `the relay was killed by ${sig}; cline was terminated with it - inspect the working tree before re-dispatching`,
       };
       const result = writeResult(abortedFields);
       printSummary(result, run.resultPath);
@@ -729,7 +729,7 @@ function dispatchToCline(opts, brief, run, writeResult) {
     // a descendant that ignored SIGTERM must not outlive the timeout report: once the
     // parent is down, sweep the group (no-op where taskkill already felled the tree)
     if (watchdogFired) killChild(child, "SIGKILL");
-    // A timed-out run is failed even if cline handles SIGTERM by exiting 0 —
+    // A timed-out run is failed even if cline handles SIGTERM by exiting 0 -
     // orchestrators key off status and the relay exit code.
     const assistantFailed = finishReason !== null && finishReason !== "completed";
     const succeeded = code === 0 && !watchdogFired && finishReason === "completed";
@@ -787,7 +787,7 @@ async function main() {
 function recordLedger(opts, result) {
   try {
     if (result.status !== "completed" || !opts.mission || !opts.model) return;
-    spawnSync(process.execPath, ["/home/kali/.config/delegate-skills/economy.mjs", "spend", "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
+    spawnSync(process.execPath, [`${process.env.HOME}/.config/delegate-skills/economy.mjs`, "spend", "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
   } catch {}
 }
 
@@ -795,8 +795,8 @@ function printSummary(result, resultPath) {
   const lines = [];
   lines.push("");
   lines.push(`relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  cline ${result.clineVersion ?? "?"}`);
-  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not a cline error; check host memory and re-dispatch, or split the task into smaller briefs.");
-  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated cline (a supervisor, the session ending, or a manual kill) — when the relay itself kills it, reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
+  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) - this is not a cline error; check host memory and re-dispatch, or split the task into smaller briefs.");
+  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated cline (a supervisor, the session ending, or a manual kill) - when the relay itself kills it, reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
   if (result.planMode) lines.push("mode: plan-only (analysis, no edits)");
   if (result.actualModel) lines.push(`model: ${result.actualModel}${result.actualProvider ? ` (provider: ${result.actualProvider})` : ""}`);
   if (result.sessionId) lines.push(`session id: ${result.sessionId}`);

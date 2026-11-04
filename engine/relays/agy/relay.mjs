@@ -27,7 +27,7 @@
  * sandbox for the run.
  *
  * `--read-only` composes both: `--sandbox --dangerously-skip-permissions`. That
- * pairing looks alarming and is deliberate — the sandbox is the enforcement and
+ * pairing looks alarming and is deliberate - the sandbox is the enforcement and
  * the auto-approve only lets tools run *inside* it. Plan mode alone cannot do
  * the job: headless `--print` has no way to answer a permission prompt, so agy
  * auto-denies the first tool that needs one and the run returns nothing at all
@@ -40,8 +40,8 @@
  *   - The sandbox confines READS to the workspace too. A brief that cites an
  *     absolute path outside --cd cannot be followed; keep briefs self-contained
  *     or add the path with agy's own --add-dir.
- *   - Inside the workspace a write appears to succeed to the agent — it reads
- *     its own overlay back — and is then discarded. The tree is safe, but a
+ *   - Inside the workspace a write appears to succeed to the agent - it reads
+ *     its own overlay back - and is then discarded. The tree is safe, but a
  *     confused run may report edits it did not make. Trust `touchedFiles`, not
  *     the agent's account of itself.
  *
@@ -703,7 +703,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
         signal: sig,
         finalMessage,
         stderrTail: stderrTail.slice(-20),
-        error: `the relay was killed by ${sig}; agy was terminated with it — inspect the working tree before re-dispatching`,
+        error: `the relay was killed by ${sig}; agy was terminated with it - inspect the working tree before re-dispatching`,
       };
       let finalized = false;
       const finalizeAbort = () => {
@@ -827,7 +827,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
       readOnlyViolation,
       ...(!succeeded || !finalMessage ? { stderrTail: diagnostics } : {}),
       ...(stallFired
-        ? { error: `agy logged no ${GENERATION_MARKER} call for --stall-timeout ${opts.stallTimeout}; killed by the relay stall watchdog — the working tree may hold nearly finished work, inspect it before re-dispatching` }
+        ? { error: `agy logged no ${GENERATION_MARKER} call for --stall-timeout ${opts.stallTimeout}; killed by the relay stall watchdog - the working tree may hold nearly finished work, inspect it before re-dispatching` }
         : watchdogFired
         ? {
             error: opts.timeout !== null
@@ -891,7 +891,7 @@ function main() {
 function recordLedger(opts, result) {
   try {
     if (result.status !== "completed" || !opts.mission || !opts.model) return;
-    spawnSync(process.execPath, ["/home/kali/.config/delegate-skills/economy.mjs", "spend", "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
+    spawnSync(process.execPath, [`${process.env.HOME}/.config/delegate-skills/economy.mjs`, "spend", "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
   } catch {}
 }
 
@@ -899,8 +899,8 @@ function printSummary(result, resultPath) {
   const lines = [];
   lines.push("");
   lines.push(`relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  agy ${result.agyVersion ?? "?"}`);
-  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not an agy error; check host memory and re-dispatch, or split the task into smaller briefs.");
-  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated agy (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
+  if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) - this is not an agy error; check host memory and re-dispatch, or split the task into smaller briefs.");
+  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated agy (a supervisor, the session ending, or a manual kill) - when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
   if (result.resumed) lines.push("mode: resumed an existing conversation");
   if (result.projectId) lines.push(`project id: ${result.projectId}`);
   if (result.conversationId) lines.push(`conversation id (resume with: --conversation ${result.conversationId}): ${result.conversationId}`);
