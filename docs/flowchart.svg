@@ -1,11 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 880" width="1180" height="880" font-family="'DejaVu Sans','Segoe UI',Arial,sans-serif" role="img" aria-label="HGR orchestration flow">
-  <title>HGR — Heterogeneous Generative Reasoning: orchestration flow</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 1000" width="1180" height="1000" font-family="'DejaVu Sans','Segoe UI',Arial,sans-serif" role="img" aria-label="HGR orchestration flow">
+  <title>HGR: Heterogeneous Generative Reasoning, orchestration flow</title>
   <defs>
     <marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#0B5D3B"/>
     </marker>
     <marker id="arwg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#C9A24B"/>
+    </marker>
+    <marker id="arwr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#B04040"/>
     </marker>
   </defs>
 
@@ -14,10 +17,14 @@
     <line x1="430" y1="78"  x2="430" y2="104" marker-end="url(#arw)"/>
     <line x1="430" y1="172" x2="430" y2="198" marker-end="url(#arw)"/>
     <line x1="430" y1="266" x2="430" y2="292" marker-end="url(#arw)"/>
+    <!-- RETIER arrow into ECONOMY -->
     <line x1="430" y1="360" x2="430" y2="386" marker-end="url(#arw)"/>
+    <!-- ECONOMY PICK arrow into ROUTE -->
     <line x1="430" y1="454" x2="430" y2="480" marker-end="url(#arw)"/>
-    <line x1="430" y1="636" x2="430" y2="662" marker-end="url(#arw)"/>
+    <!-- ROUTE arrow into DISPATCH -->
+    <line x1="430" y1="548" x2="430" y2="574" marker-end="url(#arw)"/>
     <line x1="430" y1="730" x2="430" y2="756" marker-end="url(#arw)"/>
+    <line x1="430" y1="824" x2="430" y2="850" marker-end="url(#arw)"/>
   </g>
 
   <!-- GOAL -->
@@ -27,69 +34,99 @@
 
   <!-- ORCHESTRATOR -->
   <rect x="200" y="104" width="460" height="68" rx="12" fill="#0B5D3B"/>
-  <text x="430" y="132" text-anchor="middle" fill="#fff" font-size="18" font-weight="700">ORCHESTRATOR — Opus (Harmony Master)</text>
-  <text x="430" y="156" text-anchor="middle" fill="#bfe8d3" font-size="12.5">decompose · route · arbitrate · synthesize · verify — never grinds</text>
+  <text x="430" y="132" text-anchor="middle" fill="#fff" font-size="18" font-weight="700">ORCHESTRATOR (Harmony Master)</text>
+  <text x="430" y="156" text-anchor="middle" fill="#bfe8d3" font-size="12.5">decompose, route, arbitrate, synthesize, verify. Never grinds.</text>
 
   <!-- DECOMPOSE -->
   <rect x="230" y="198" width="400" height="68" rx="12" fill="#15754A"/>
-  <text x="430" y="226" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">DECOMPOSE → subtasks</text>
+  <text x="430" y="226" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">DECOMPOSE into subtasks</text>
   <text x="430" y="249" text-anchor="middle" fill="#dff1e8" font-size="12.5">each with its own in/out contract + cold self-contained prompt</text>
 
-  <!-- ECONOMY GATE -->
-  <rect x="210" y="292" width="440" height="68" rx="12" fill="#063D27" stroke="#C9A24B" stroke-width="2.5"/>
-  <text x="430" y="320" text-anchor="middle" fill="#C9A24B" font-size="16" font-weight="700">ECONOMY GATE — engine/economy.mjs</text>
-  <text x="430" y="343" text-anchor="middle" fill="#e7d49c" font-size="12.5">pick · spend · choke · status  |  salary ledger + shared quota pools</text>
+  <!-- RETIER (route.mjs) -->
+  <rect x="210" y="292" width="440" height="68" rx="12" fill="#15754A" stroke="#C9A24B" stroke-width="2"/>
+  <text x="430" y="320" text-anchor="middle" fill="#C9A24B" font-size="16" font-weight="700">RETIER: route.mjs (6h TTL)</text>
+  <text x="430" y="343" text-anchor="middle" fill="#dff1e8" font-size="12.5">refresh pool_status, re-tier, exclude dead models (liveness)</text>
+
+  <!-- ECONOMY GATE / PICK -->
+  <rect x="210" y="386" width="440" height="68" rx="12" fill="#063D27" stroke="#C9A24B" stroke-width="2.5"/>
+  <text x="430" y="414" text-anchor="middle" fill="#C9A24B" font-size="16" font-weight="700">ECONOMY PICK: engine/economy.mjs</text>
+  <text x="430" y="437" text-anchor="middle" fill="#e7d49c" font-size="12.5">pick (best eligible) | spend | choke | status | salary + quota</text>
 
   <!-- ROUTE by tier -->
-  <rect x="230" y="386" width="400" height="68" rx="12" fill="#15754A"/>
-  <text x="430" y="414" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">ROUTE by intelligence tier</text>
-  <text x="430" y="437" text-anchor="middle" fill="#dff1e8" font-size="12.5">T1 deep → T2 strong → T3 code → T4 grind  (default down)</text>
+  <rect x="230" y="480" width="400" height="68" rx="12" fill="#15754A"/>
+  <text x="430" y="508" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">ROUTE by intelligence tier</text>
+  <text x="430" y="531" text-anchor="middle" fill="#dff1e8" font-size="12.5">T1 deep, T2 strong, T3 code, T4 grind (default down)</text>
 
   <!-- DISPATCH band -->
-  <rect x="120" y="480" width="620" height="156" rx="12" fill="#f3faf6" stroke="#0B5D3B" stroke-width="2"/>
-  <text x="430" y="504" text-anchor="middle" fill="#0B5D3B" font-size="13.5" font-weight="700">DISPATCH — lanes (engine/config.json) → heterogeneous CLIs → models</text>
+  <rect x="120" y="574" width="620" height="156" rx="12" fill="#f3faf6" stroke="#0B5D3B" stroke-width="2"/>
+  <text x="430" y="598" text-anchor="middle" fill="#0B5D3B" font-size="13.5" font-weight="700">DISPATCH: lanes (engine/config.json) to heterogeneous CLIs and models</text>
   <!-- CLI chips -->
   <g font-size="12.5" font-weight="700" text-anchor="middle">
-    <rect x="140" y="520" width="108" height="40" rx="9" fill="#0B5D3B"/><text x="194" y="540" fill="#fff">agy</text><text x="194" y="554" fill="#bfe8d3" font-size="10" font-weight="400">claude/gemini</text>
-    <rect x="258" y="520" width="116" height="40" rx="9" fill="#0B5D3B"/><text x="316" y="540" fill="#fff">opencode</text><text x="316" y="554" fill="#bfe8d3" font-size="10" font-weight="400">gemini/cohere</text>
-    <rect x="384" y="520" width="104" height="40" rx="9" fill="#0B5D3B"/><text x="436" y="540" fill="#fff">cline</text><text x="436" y="554" fill="#bfe8d3" font-size="10" font-weight="400">nemotron</text>
-    <rect x="498" y="520" width="104" height="40" rx="9" fill="#0B5D3B"/><text x="550" y="540" fill="#fff">aider</text><text x="550" y="554" fill="#bfe8d3" font-size="10" font-weight="400">openrouter</text>
+    <rect x="140" y="614" width="108" height="40" rx="9" fill="#0B5D3B"/><text x="194" y="634" fill="#fff">agy</text><text x="194" y="648" fill="#bfe8d3" font-size="10" font-weight="400">claude/gemini</text>
+    <rect x="258" y="614" width="116" height="40" rx="9" fill="#0B5D3B"/><text x="316" y="634" fill="#fff">opencode</text><text x="316" y="648" fill="#bfe8d3" font-size="10" font-weight="400">gemini/cohere</text>
+    <rect x="384" y="614" width="104" height="40" rx="9" fill="#0B5D3B"/><text x="436" y="634" fill="#fff">cline</text><text x="436" y="648" fill="#bfe8d3" font-size="10" font-weight="400">nemotron</text>
+    <rect x="498" y="614" width="104" height="40" rx="9" fill="#0B5D3B"/><text x="550" y="634" fill="#fff">aider</text><text x="550" y="648" fill="#bfe8d3" font-size="10" font-weight="400">openrouter</text>
     
   </g>
   <!-- consensus note -->
-  <rect x="140" y="574" width="582" height="48" rx="9" fill="#dff1e8"/>
-  <text x="430" y="594" text-anchor="middle" fill="#0B5D3B" font-size="13" font-weight="700">engine/consensus.mjs — parallel fan-out: 1 brief → N lanes → collect result.json</text>
-  <text x="430" y="612" text-anchor="middle" fill="#15754A" font-size="11.5">independent subtasks run concurrently; each relay metered against the ledger</text>
+  <rect x="140" y="668" width="582" height="48" rx="9" fill="#dff1e8"/>
+  <text x="430" y="688" text-anchor="middle" fill="#0B5D3B" font-size="13" font-weight="700">engine/consensus.mjs: 1 brief, N lanes in parallel, collect result.json</text>
+  <text x="430" y="706" text-anchor="middle" fill="#15754A" font-size="11.5">independent subtasks run concurrently; each relay metered against the ledger</text>
 
   <!-- VERIFY -->
-  <rect x="230" y="662" width="400" height="68" rx="12" fill="#15754A"/>
-  <text x="430" y="690" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">VERIFY — budget subagent</text>
-  <text x="430" y="713" text-anchor="middle" fill="#dff1e8" font-size="12.5">mechanical check: artifact exists · gates pass · contract/scope match</text>
+  <rect x="230" y="756" width="400" height="68" rx="12" fill="#15754A"/>
+  <text x="430" y="784" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">VERIFY: budget subagent</text>
+  <text x="430" y="807" text-anchor="middle" fill="#dff1e8" font-size="12.5">mechanical check: artifact exists, gates pass, contract/scope match</text>
 
   <!-- SYNTHESIZE / DELIVER -->
-  <rect x="200" y="756" width="460" height="68" rx="12" fill="#0B5D3B"/>
-  <text x="430" y="784" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">ARBITRATE + SYNTHESIZE → DELIVERABLE</text>
-  <text x="430" y="807" text-anchor="middle" fill="#bfe8d3" font-size="12.5">Opus judges by evidence (not vote count); merges, signs off</text>
+  <rect x="200" y="850" width="460" height="68" rx="12" fill="#0B5D3B"/>
+  <text x="430" y="878" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">ARBITRATE + SYNTHESIZE: DELIVERABLE</text>
+  <text x="430" y="901" text-anchor="middle" fill="#bfe8d3" font-size="12.5">Opus judges by evidence (not vote count); merges, signs off</text>
 
   <!-- ================= right-side feedback loop ================= -->
   <g stroke="#C9A24B" stroke-width="2.6" fill="none" stroke-dasharray="7 5">
-    <path d="M740 558 C 900 558 900 326 652 326" marker-end="url(#arwg)"/>
+    <path d="M740 652 C 900 652 900 420 652 420" marker-end="url(#arwg)"/>
   </g>
-  <rect x="820" y="412" width="300" height="86" rx="12" fill="#063D27" stroke="#C9A24B" stroke-width="2"/>
-  <text x="970" y="440" text-anchor="middle" fill="#C9A24B" font-size="14" font-weight="700">CHOKE / 429 → HANDOVER</text>
-  <text x="970" y="461" text-anchor="middle" fill="#e7d49c" font-size="11.5">pool exhausted or salary spent →</text>
-  <text x="970" y="478" text-anchor="middle" fill="#e7d49c" font-size="11.5">next model in handover_to chain,</text>
-  <text x="970" y="495" text-anchor="middle" fill="#e7d49c" font-size="11.5">re-priced at the economy gate</text>
+  <rect x="820" y="506" width="300" height="86" rx="12" fill="#063D27" stroke="#C9A24B" stroke-width="2"/>
+  <text x="970" y="534" text-anchor="middle" fill="#C9A24B" font-size="14" font-weight="700">CHOKE / 429: HANDOVER</text>
+  <text x="970" y="555" text-anchor="middle" fill="#e7d49c" font-size="11.5">pool exhausted or salary spent:</text>
+  <text x="970" y="572" text-anchor="middle" fill="#e7d49c" font-size="11.5">next model in handover_to chain,</text>
+  <text x="970" y="589" text-anchor="middle" fill="#e7d49c" font-size="11.5">re-priced at the economy gate</text>
 
   <!-- ================= right-side DEBATE callout ================= -->
   <rect x="820" y="150" width="300" height="120" rx="12" fill="#f3faf6" stroke="#0B5D3B" stroke-width="2"/>
   <text x="970" y="176" text-anchor="middle" fill="#0B5D3B" font-size="14" font-weight="700">ADVERSARIAL DEBATE</text>
   <text x="970" y="198" text-anchor="middle" fill="#15754A" font-size="11.5">auto-triggered on P2+ / chains /</text>
   <text x="970" y="214" text-anchor="middle" fill="#15754A" font-size="11.5">reputation-staking claims:</text>
-  <text x="970" y="234" text-anchor="middle" fill="#15754A" font-size="11.5">same evidence → 2–3 models,</text>
+  <text x="970" y="234" text-anchor="middle" fill="#15754A" font-size="11.5">same evidence, 2-3 models,</text>
   <text x="970" y="250" text-anchor="middle" fill="#15754A" font-size="11.5">each argues + steelmans the other,</text>
   <text x="970" y="266" text-anchor="middle" fill="#15754A" font-size="11.5">Opus judges argument quality</text>
   <g stroke="#0B5D3B" stroke-width="2.2" fill="none" stroke-dasharray="5 4">
     <path d="M820 210 L 660 138" marker-end="url(#arw)"/>
+  </g>
+
+  <!-- ================= ENGINE-BYPASS GATES (right of dispatch) ================= -->
+  <rect x="820" y="630" width="320" height="110" rx="12" fill="#3D1010" stroke="#B04040" stroke-width="2.5"/>
+  <text x="980" y="656" text-anchor="middle" fill="#F08080" font-size="14" font-weight="700">ENGINE-BYPASS GATES (hooks/)</text>
+  <text x="980" y="678" text-anchor="middle" fill="#E8B0B0" font-size="11.5">engine_gate.sh (PreToolUse): deny</text>
+  <text x="980" y="694" text-anchor="middle" fill="#E8B0B0" font-size="11.5">manual lane steering, roster writes</text>
+  <text x="980" y="716" text-anchor="middle" fill="#E8B0B0" font-size="11.5">dispatch_log.sh: audit each dispatch</text>
+  <text x="980" y="732" text-anchor="middle" fill="#E8B0B0" font-size="11.5">with timestamped pool_status snapshot</text>
+  <!-- arrow from dispatch band to gates -->
+  <g stroke="#B04040" stroke-width="2.2" fill="none">
+    <line x1="740" y1="680" x2="818" y2="680" marker-end="url(#arwr)"/>
+  </g>
+
+  <!-- ================= LIVENESS PROBE + IMMUTABILITY (left of retier) ================= -->
+  <rect x="10" y="210" width="180" height="130" rx="12" fill="#063D27" stroke="#6DAEDB" stroke-width="2"/>
+  <text x="100" y="236" text-anchor="middle" fill="#6DAEDB" font-size="13" font-weight="700">LIVENESS PROBE</text>
+  <text x="100" y="256" text-anchor="middle" fill="#A8D8EA" font-size="11">live-tier.mjs</text>
+  <text x="100" y="276" text-anchor="middle" fill="#A8D8EA" font-size="11">classifyCliProbe</text>
+  <text x="100" y="296" text-anchor="middle" fill="#A8D8EA" font-size="11">per model id</text>
+  <text x="100" y="320" text-anchor="middle" fill="#6DAEDB" font-size="11" font-weight="700">writes models.json</text>
+  <text x="100" y="336" text-anchor="middle" fill="#A8D8EA" font-size="10">(chattr +i immutability)</text>
+  <!-- arrow from liveness to retier -->
+  <g stroke="#6DAEDB" stroke-width="2.2" fill="none" stroke-dasharray="5 4">
+    <line x1="190" y1="290" x2="208" y2="310" marker-end="url(#arw)"/>
   </g>
 </svg>

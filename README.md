@@ -8,7 +8,7 @@ In the myth, Demeter's grief for her daughter freezes the world while Persephone
 
 HGR (Heterogeneous Generative Reasoning) is an orchestration layer. One high-capability orchestrator model (the "Harmony Master") takes a goal, splits it into subtasks, and routes each subtask to the cheapest model that can do it. It spreads work across several different coding-agent CLIs and model providers. A small economy meters spend against real provider quotas so a run cannot silently drain a shared pool. Independent subtasks can be fanned out in parallel, and critical judgments can be sent to several models to debate. The orchestrator verifies, arbitrates between answers by evidence, and synthesizes the result. The orchestrator routes and judges. It does not do the grind work itself.
 
-The current flow is as follows: pre-dispatch auto-routing (route.mjs refreshes pool_status and substitutes away from dead pools), the salary+handover mission driver (mission.mjs), the critical-file guard (guard.mjs), and that dispatched models run real tools rather than simulate.
+The current flow: pre-dispatch auto-routing (route.mjs refreshes pool_status with a 6h retier TTL), per-model liveness probing (live-tier.mjs writes liveness and lastVerified per model id into models.json), the salary+handover mission driver (mission.mjs), OS-level roster immutability (models.json is held chattr +i, lifted only by the engine's writeRoster), the critical-file guard (guard.mjs), aider shell access (--allow-shell flag, default off), and the engine-bypass mechanical gates (engine_gate.sh denies manual lane steering and roster writes; dispatch_log.sh audits each dispatch with a timestamped pool_status snapshot).
 
 ## What it is
 
@@ -47,6 +47,29 @@ The mark carries one idea above all: something that once felt lifeless can becom
 6. The orchestrator arbitrates between answers by evidence, not vote count, and synthesizes the result.
 
 On a 429 or an exhausted pool, the model is choked and the subtask hands over to the next model in its `handover_to` chain, re-priced at the economy gate. This is the descent and the return in one step: the cold model is left below, and the work comes back up on a living one. Reputation-staking judgments (severity calls, multi-step chains, anything that ships) are sent to two or three models that argue and steelman each other, and the orchestrator judges the argument quality.
+
+## Per-model liveness
+
+`economy.mjs` `isEligible` excludes dead models by id. `live-tier.mjs` probes each model's CLI (`classifyCliProbe`) and writes `liveness` and `lastVerified` per model id into `models.json`. The classifier is conservative: a transient 500 where the error suggests the same model is marked transient; a suggestion of a different model is marked dead; ambiguous results default to transient. A model already marked alive is never downgraded. On roster rebuild, `liveness` and `lastVerified` are carried forward by id, not wiped on retier.
+
+## Import main-guard
+
+`IS_MAIN` in `live-tier.mjs` compares `realpath(import.meta.url)` to `realpath(argv[1])`. When the module is imported rather than run directly, it forces `NOPROBE` and `DRY` on: no probing, no file writes. Direct execution is unchanged.
+
+## Roster immutability
+
+`models.json` is held immutable via `chattr +i` as a last-resort guard against accidental or malicious writes. `writeRoster` lifts the immutable bit, writes the file, and re-locks it in a `finally` block. On systems where passwordless `sudo`/`chattr` is unavailable, this degrades to a plain write. Only `models.json` is locked; `pool_status.json` has multiple legitimate writers and is not locked.
+
+## Aider shell access
+
+The aider relay accepts a `--allow-shell` flag, default off. With the flag off, the relay passes `--no-suggest-shell-commands` to aider. With the flag on, aider can execute shell commands (for example, the `tb` toolbelt). `mission.mjs` passes `--allow-shell` on every aider dispatch. The guardrail is the brief and the `tb` dispatcher, not the relay.
+
+## Engine-bypass gates
+
+Located in `engine/hooks/`. Two shell hooks enforce mechanical discipline:
+
+- **engine_gate.sh** (PreToolUse): denies manual lane steering (`economy ... choke`), shell writes to roster files, and in-process Node writes to the roster. Reads and the engine's own writes pass through.
+- **dispatch_log.sh** (PreToolUse, non-blocking): appends one audit line per dispatch recording timestamp, driver, mission, role, lanes, and the live `pool_status` snapshot with its generated-time, so a stale roster is visible after the fact.
 
 ## Quickstart
 
@@ -117,6 +140,9 @@ Full detail, including every function and CLI command, is in [docs/FILE_REFERENC
 | [engine/pool_status.json](docs/FILE_REFERENCE.md#enginepool_statusjson) | Point-in-time snapshot of each pool's live status. |
 | [engine/ledger.template.json](docs/FILE_REFERENCE.md#engineledgertemplatejson) | Per-mission ledger template. |
 | [engine/RULES-token-thrift.md](docs/FILE_REFERENCE.md#enginerules-token-thriftmd) | Output contract every delegated implementer follows. |
+| [engine/live-tier.mjs](docs/FILE_REFERENCE.md#enginelive-tiermjs) | Per-model liveness prober and roster rebuilder with OS-level immutability. |
+| [engine/hooks/engine_gate.sh](docs/FILE_REFERENCE.md#enginehooksenginegate-sh) | PreToolUse hook: denies manual lane steering and roster writes. |
+| [engine/hooks/dispatch_log.sh](docs/FILE_REFERENCE.md#enginehooksdispatchlog-sh) | PreToolUse hook: audit log for each dispatch with pool_status snapshot. |
 
 ## Usage examples
 
