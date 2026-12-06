@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// live-tier.mjs - live tiering engine for the delegation economy.
+// live-tier.mjs — live tiering engine for the delegation economy.
 // Enumerates free models across keyed providers + CLI-native catalogs, probes each with a test
 // prompt, drops paid imposters / non-serving phantoms, scores intelligence (rubric + param-size),
 // tiers by intelligence, derives salary from quota, builds cross-pool fallback chains, and writes
@@ -11,10 +11,10 @@ import fs from 'node:fs';
 import { execSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const DIR = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
-const ENVFILE = `${process.env.HOME}/.config/aider/providers.env`;
+const DIR = process.env.CONFIG_DIR || '/home/kali/.config/delegate-skills';
+const ENVFILE = '/home/kali/.config/aider/providers.env';
 // IS_MAIN: true only when run directly (`node live-tier.mjs`), false when imported.
-// Importing this module must have NO side effects - no network probe, no file writes.
+// Importing this module must have NO side effects — no network probe, no file writes.
 // (2026-11-05: a test harness that `import`ed this module ran the probe + would have
 // rewritten the live roster in-process, a vector the Bash deny-gate cannot see. Forcing
 // NOPROBE+DRY on import closes it at the source; direct `node live-tier.mjs` is unchanged.)
@@ -28,7 +28,7 @@ const IS_MAIN = (() => {
 const NOPROBE = process.argv.includes('--no-probe') || !IS_MAIN;
 const DRY = process.argv.includes('--dry') || !IS_MAIN;
 
-// writeRoster - models.json is held chattr +i (immutable) as a last-resort OS guard against any
+// writeRoster — models.json is held chattr +i (immutable) as a last-resort OS guard against any
 // in-process roster write that is NOT this engine entrypoint (a bespoke node script, errant code).
 // Only this function lifts the bit, writes, and re-locks. Best-effort: on a box without passwordless
 // sudo/chattr it degrades to a plain write (fail-open, so the engine never breaks), and it always
@@ -185,6 +185,7 @@ if (STATUS) {
     ['kilo_subscription', 'kilo models'],
     ['opencode_gateway', 'opencode models'],
     ['agy_antigravity', 'agy models'],
+    ['cline', 'cline --version'],
   ];
   for (const [p, cmd] of CLI_POOLS) {
     const pv = prevPools[p] || {};
@@ -307,6 +308,15 @@ try { const out = execSync('agy models', { encoding: 'utf8', timeout: 60000 });
   console.log('agy_antigravity ->', ids.length);
 } catch (e) { console.log('agy ERR', e.message.slice(0, 60)); }
 
+// cline: treat its models as INDIVIDUAL lanes across both providers (gateway + openrouter), each
+// with its own quota, so one provider's daily cap doesn't dark the whole CLI. Model ids encode the
+// provider as the first segment: `<provider>/<model>`; mission.mjs splits it into --provider/--model.
+pools.cline = { providers: ['cline'], model_prefix: '', endpoint: 'cline CLI (gateway + openrouter)', shared: false, daily_limit: null, count: 2, models: [
+  { id: 'cline/cline-free/nemotron-3.5-super-vl', ctx: 0 },               // cline hosted gateway (separate quota)
+  { id: 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', ctx: 0 },    // openrouter free (daily-capped)
+] };
+console.log('cline -> 2');
+
 // ---- per-model liveness probing for CLI-native pools ----
 const modelsPath = `${DIR}/models.json`;
 let mjLive;
@@ -389,14 +399,25 @@ if (mjLive && Array.isArray(mjLive.models)) {
     }
   }
 }
+// Per-model success/fail recorded by mission.mjs. Proven lanes rank first:
+// role/tier stay derived from the raw name-rubric score, but the stored
+// `intelligence` (what every downstream sort keys on) gets a proven adjustment.
+const REL = (() => { try { return JSON.parse(fs.readFileSync(`${DIR}/reliability.json`, 'utf8')); } catch { return {}; } })();
 const models = [];
 const seen = new Set();
 for (const [pool, v] of Object.entries(pools)) {
   const cli = v.providers[0];
   for (const mm of v.models) {
     const id = fleetId(pool, cli, mm.id); if (seen.has(id)) continue; seen.add(id);
-    const intel = score(id); const [tier, role] = tierOf(intel);
-    const mObj = { id, cli, tier, intelligence: intel, role, salary_dispatches: SALARY[pool] || 6, quota_pool: pool, lane: pool, handover_to: [], note: 'live-tiered', cost_salary_usd: 0.01 };
+    const rawIntel = score(id); const [tier, role] = tierOf(rawIntel);
+    const rel = REL[id] || { success: 0, fail: 0 };
+    const net = (rel.success || 0) - (rel.fail || 0);
+    let intel = rawIntel;
+    if ((rel.success || 0) > 0 && net >= 0) intel += 40;          // PROVEN: block above all unproven
+    else if (net < 0) intel -= Math.min(-net * 10, 35);          // net-failing: sink below unproven
+    intel += Math.max(-10, Math.min(10, net));                   // fine ordering within a block
+    intel = Math.max(1, Math.min(99, intel));
+    const mObj = { id, cli, tier, raw_intel: rawIntel, reliability: { success: rel.success || 0, fail: rel.fail || 0 }, intelligence: intel, role, salary_dispatches: SALARY[pool] || 6, quota_pool: pool, lane: pool, handover_to: [], note: 'live-tiered', cost_salary_usd: 0.01 };
     const prev = livenessMap.get(id);
     if (prev) {
       if (prev.liveness !== undefined) mObj.liveness = prev.liveness;

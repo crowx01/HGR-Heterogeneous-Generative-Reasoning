@@ -1,13 +1,14 @@
-// route.mjs - pre-dispatch brain for the delegation economy.
+// route.mjs — pre-dispatch brain for the delegation economy.
 // Refreshes live pool status (cheap scan always; full re-tier only when >6h stale), then emits the
 // best UP model per role, or resolves a specific role/lane (auto-substituting a down lane's pool).
-// Usage: node route.mjs [--role deep|analysis|code|grind] [--lane <laneName>] [--json] [--no-refresh]
+// Usage: node route.mjs [--role deep|analysis|code|grind|cyber] [--lane <laneName>] [--json] [--no-refresh] [--domain <cyber|other|both>]
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { inferPool, inferRole } from './infer.mjs';
 import { modelExhausted } from './exhaust.mjs';
+import { getDomains, domainMatches, isCyberModel, cyberPriorityIndex } from './economy.mjs';
 
-const DIR = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
+const DIR = process.env.CONFIG_DIR || '/home/kali/.config/delegate-skills';
 const REFRESH_THRESHOLD = 6 * 3600 * 1000; // 6h: full PONG re-tier only when pool_status older than this
 const ORD = { T1_deep: 0, T2_strong: 1, T3_code: 2, T4_grind: 3 };
 
@@ -19,6 +20,7 @@ function parseArgs() {
     else if (argv[i] === '--lane') a.lane = argv[++i];
     else if (argv[i] === '--json') a.json = true;
     else if (argv[i] === '--no-refresh') a.noRefresh = true;
+    else if (argv[i] === '--domain') a.domain = argv[++i];
   }
   return a;
 }
@@ -57,12 +59,18 @@ function main() {
     return false;
   };
 
+  const taskDomain = args.domain || 'both';
+
   const bestByRole = {};
   for (const role of ['deep', 'analysis', 'code', 'grind']) {
-    const up_models = models.filter((m) => m.role === role && up(m.quota_pool) && !modelExhausted(poolStatus, m.id));
+    const up_models = models.filter((m) => m.role === role && up(m.quota_pool) && !modelExhausted(poolStatus, m.id) && domainMatches(taskDomain, getDomains(m.id)));
     up_models.sort((a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id));
     bestByRole[role] = up_models[0] || null;
   }
+  // cyber: lane-filtered (opencode/kilo/cline/agy, never openrouter), priority-ordered.
+  const cyber_models = models.filter((m) => isCyberModel(m) && up(m.quota_pool) && !modelExhausted(poolStatus, m.id) && domainMatches(taskDomain, getDomains(m.id)));
+  cyber_models.sort((a, b) => (cyberPriorityIndex(a) - cyberPriorityIndex(b)) || (b.intelligence - a.intelligence) || a.id.localeCompare(b.id));
+  bestByRole.cyber = cyber_models[0] || null;
 
   if (args.role) {
     console.log(bestByRole[args.role]?.id || '');
@@ -92,9 +100,9 @@ function main() {
   }
 
   // default / --json: best UP model id per role
-  const out = { deep: bestByRole.deep?.id || null, analysis: bestByRole.analysis?.id || null, code: bestByRole.code?.id || null, grind: bestByRole.grind?.id || null };
+  const out = { deep: bestByRole.deep?.id || null, analysis: bestByRole.analysis?.id || null, code: bestByRole.code?.id || null, grind: bestByRole.grind?.id || null, cyber: bestByRole.cyber?.id || null };
   console.log(JSON.stringify(out, null, 2));
-  if (!out.deep && !out.analysis && !out.code && !out.grind) process.exit(3);
+  if (!out.deep && !out.analysis && !out.code && !out.grind && !out.cyber) process.exit(3);
 }
 
 main();

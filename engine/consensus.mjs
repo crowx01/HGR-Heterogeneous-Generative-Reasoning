@@ -4,8 +4,9 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { inferPool, inferRole } from './infer.mjs';
 import { snapshotCritical } from './guard.mjs';
-import { markModelExhausted } from './exhaust.mjs';
+import { markModelExhausted, modelExhausted } from './exhaust.mjs';
 import { withFileLock } from './lock.mjs';
+import { getDomains, domainMatches } from './economy.mjs';
 
 const HELP_TEXT = `
 # consensus.mjs
@@ -24,7 +25,7 @@ const HELP_TEXT = `
 #   -h/--help        print this help, exit 0.
 `;
 
-const DSK = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
+const DSK = process.env.CONFIG_DIR || "/home/kali/.config/delegate-skills";
 const configPath = `${DSK}/config.json`;
 const economyScript = `${DSK}/economy.mjs`;
 const modelsPath = `${DSK}/models.json`;
@@ -91,6 +92,7 @@ function parseArgs(a) {
     outDir: a["out-dir"] || join(tmpdir(), `consensus-${Date.now()}`),
     timeout: a.timeout,
     mission: a.mission,
+    domain: a.domain || 'both',
   };
 
   if (!parsed.brief) throw new Error("Missing required argument: --brief <file>");
@@ -122,7 +124,7 @@ async function main() {
     }
 
     const relayPath = resolve(
-      `${process.env.HOME}/.claude/skills`, laneConfig.implementer + "-delegate", "scripts", "relay.mjs"
+      "/home/kali/.claude/skills", laneConfig.implementer + "-delegate", "scripts", "relay.mjs"
     );
 
     if (!existsSync(relayPath)) {
@@ -130,6 +132,16 @@ async function main() {
     }
 
     return { lane, implementer: laneConfig.implementer, relayPath, model: laneConfig.model };
+  });
+
+  // Filter lanes by domain: drop lanes whose resolved model doesn't match the task domain.
+  const taskDomain = args.domain;
+  const filteredLanes = lanes.filter(lane => {
+    if (lane.status) return true; // already errored out, keep it for reporting
+    // Look up the economy id for this lane's model to check domains
+    const economyId = economyIdFor(lane.implementer, lane.model, modelsDb);
+    const modelId = economyId || `${lane.implementer}/${lane.model}`;
+    return domainMatches(taskDomain, getDomains(modelId));
   });
 
   mkdirSync(args.outDir, { recursive: true });
@@ -153,7 +165,7 @@ async function main() {
     const bestForRole = (role) => mdl
       .filter((m) => m.role === role && up(m.quota_pool))
       .sort((a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id))[0] || null;
-    for (const lane of lanes) {
+    for (const lane of filteredLanes) {
       if (lane.status) continue;
       // Full-path match first (avoid suffix collisions like .../gpt-oss-120b); tail-only fallback.
       const full = String(lane.model);
@@ -163,12 +175,13 @@ async function main() {
       // cur null = config drifted from models.json: infer pool + role so we still avoid dead pools.
       const pool = cur ? cur.quota_pool : inferPool(lane.implementer, lane.model);
       const role = cur ? cur.role : inferRole(lane.lane);
-      if (pool && up(pool)) continue; // pool already usable -> leave lane as-is
+      const exhausted = cur ? modelExhausted(ps, cur.id) : false;
+      if (pool && up(pool) && !exhausted) continue; // pool already usable -> leave lane as-is
       const sub = bestForRole(role);
       if (!sub) { console.warn(`ROUTE-NONE lane=${lane.lane} role=${role} all pools down`); continue; }
-      const subRelay = resolve(`${process.env.HOME}/.claude/skills`, sub.cli + "-delegate", "scripts", "relay.mjs");
+      const subRelay = resolve("/home/kali/.claude/skills", sub.cli + "-delegate", "scripts", "relay.mjs");
       if (!existsSync(subRelay)) { console.warn(`ROUTE-SWAP skipped lane=${lane.lane}: no relay for ${sub.cli}`); continue; }
-      console.log(`ROUTE-SWAP lane=${lane.lane} pool=${pool || "?"} status=${pool ? ps.pools?.[pool]?.status : "unknown"}${cur ? "" : " (inferred)"} -> ${sub.id} (role ${role})`);
+      console.log(`ROUTE-SWAP lane=${lane.lane} pool=${pool || "?"} status=${pool ? ps.pools?.[pool]?.status : "unknown"}${cur ? "" : " (inferred)"} exhausted=${exhausted} -> ${sub.id} (role ${role})`);
       lane.implementer = sub.cli;
       lane.relayPath = subRelay;
       lane.model = sub.id.replace(new RegExp("^" + sub.cli + "/"), ""); // economy id -> provider/model for --model
@@ -178,7 +191,7 @@ async function main() {
     console.warn("router refresh/substitute failed (continuing with configured lanes):", e.message);
   }
 
-  const lanePromises = lanes.map(async (lane) => {
+  const lanePromises = filteredLanes.map(async (lane) => {
     if (lane.status) {
       return lane;
     }
@@ -206,7 +219,7 @@ async function main() {
     }
 
     // Economy metering (best-effort): record the dispatch against the model's quota ledger so a
-    // consensus run can't drain a shared pool invisibly. Non-fatal - a missing id/mission just means
+    // consensus run can't drain a shared pool invisibly. Non-fatal — a missing id/mission just means
     // the lane is recorded unmetered.
     let metered = false;
     const economyId = economyIdFor(lane.implementer, lane.model, modelsDb);

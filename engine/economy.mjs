@@ -1,11 +1,71 @@
-import { readFileSync, writeFileSync, existsSync, openSync, closeSync, unlinkSync } from 'node:fs';
+export const MIN_INTEL = { deep: 70, analysis: 55, code: 40, grind: 0 };
+
+// --- cyber role: pentesting/security dispatch (mission.mjs/route.mjs/pick). Not a per-model
+// `role` tag; a lane filter over opencode/kilo/cline/agy ONLY (never openrouter), priority-ordered
+// for security work. No MIN_INTEL floor: the priority models are low-intel flash engines on purpose.
+export const CYBER_LANES = ['opencode', 'kilo', 'cline', 'agy'];
+export const CYBER_PRIORITY = [
+  'opencode/deepseek-v4.1-flash-free',
+  'opencode/minimax-m3.1-flash-free',
+  'opencode/glm-5.3-flash-free',
+];
+export function isCyberModel(m) {
+  if (!m || !CYBER_LANES.includes(m.cli)) return false;
+  if (m.quota_pool === 'openrouter_free') return false; // exclude openrouter entirely
+  if (/openrouter/.test(m.id)) return false;
+  return true;
+}
+// Priority rank: listed models first in listed order, everything else after (then the caller's
+// score/intel tiebreak decides among the rest).
+export function cyberPriorityIndex(m) {
+  const i = CYBER_PRIORITY.indexOf(m.id);
+  return i === -1 ? CYBER_PRIORITY.length : i;
+}
+
+import { readFileSync, writeFileSync, existsSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { modelExhausted } from './exhaust.mjs';
 import { withFileLock } from './lock.mjs';
 
-const CONFIG_DIR = process.env.CONFIG_DIR || `${process.env.HOME}/.config/delegate-skills`;
+const CONFIG_DIR = process.env.CONFIG_DIR || '/home/kali/.config/delegate-skills';
 const MODELS_FILE = process.env.MODELS_FILE || join(CONFIG_DIR, 'models.json');
 const TEMPLATE_FILE = process.env.TEMPLATE_FILE || join(CONFIG_DIR, 'ledger.template.json');
+
+// --- Domain rules: loaded once at module init from config.json ---
+let _domainRules = null;
+function loadDomainRules() {
+  if (_domainRules) return _domainRules;
+  try {
+    const cfg = JSON.parse(readFileSync(join(CONFIG_DIR, 'config.json'), 'utf8'));
+    const dr = cfg.domain_rules || {};
+    _domainRules = {
+      default_domain: dr.default_domain || 'both',
+      cyber_patterns: (dr.cyber_patterns || []).map(s => new RegExp(s, 'i')),
+      other_patterns: (dr.other_patterns || []).map(s => new RegExp(s, 'i')),
+      both_patterns: (dr.both_patterns || []).map(s => new RegExp(s, 'i')),
+      cyber_skills: dr.cyber_skills || [],
+      soft_gate_env: dr.soft_gate_env || 'ALLOW_DOMAIN_OVERRIDE'
+    };
+  } catch {
+    _domainRules = { default_domain: 'both', cyber_patterns: [], other_patterns: [], both_patterns: [], cyber_skills: [], soft_gate_env: 'ALLOW_DOMAIN_OVERRIDE' };
+  }
+  return _domainRules;
+}
+
+export function getDomains(modelId, config) {
+  const dr = config || loadDomainRules();
+  if (dr.both_patterns.some(p => p.test(modelId))) return ['cyber', 'other'];
+  if (dr.cyber_patterns.some(p => p.test(modelId))) return ['cyber'];
+  if (dr.other_patterns.some(p => p.test(modelId))) return ['other'];
+  // default_domain = 'both' -> ['cyber','other']
+  return ['cyber', 'other'];
+}
+
+export function domainMatches(taskDomain, modelDomains) {
+  if (taskDomain === 'both') return true;
+  return modelDomains.includes(taskDomain);
+}
 
 function withLock(mission, fn) { return withFileLock(ledgerPath(mission) + '.lock', fn); }
 
@@ -79,14 +139,26 @@ function parseLimit(limit) {
   return Infinity;
 }
 
-export function isEligible(model, ledger, modelsData) {
+export function isEligible(model, ledger, modelsData, task) {
   try {
     const poolStatus = JSON.parse(readFileSync(join(CONFIG_DIR, 'pool_status.json'), 'utf8'));
     if (modelExhausted(poolStatus, model.id)) return false;
   } catch {}
 
   if (model.tier === 'DEAD' || model.tier?.status === 'dead') return false;
-  if (model.liveness === 'dead') return false;
+  if (model.liveness === 'dead') {
+    const alreadyRevived = Boolean(ledger?.revived_once && ledger.revived_once[model.id]);
+    if (alreadyRevived) return false;
+    const sameTier = (modelsData?.models || []).filter(m => {
+      const mTier = typeof m.tier === 'object' ? m.tier?.name : m.tier;
+      const modelTier = typeof model.tier === 'object' ? model.tier?.name : model.tier;
+      return m.role === model.role && mTier === modelTier && m.id !== model.id;
+    });
+    const hasBetterOrEqualAlive = sameTier.some(m =>
+      (m.intelligence || 0) >= (model.intelligence || 0) && m.liveness !== 'dead'
+    );
+    if (hasBetterOrEqualAlive) return false;
+  }
   const chokeEntry = (ledger.chokes || []).find(e => chokedId(e) === model.id);
   if (chokeEntry) {
     if (typeof chokeEntry === 'string') return false;
@@ -117,6 +189,13 @@ export function isEligible(model, ledger, modelsData) {
     const poolLimit = parseLimit(modelsData.quotas[pool].limit);
     if (poolLimit !== Infinity && poolUsed >= poolLimit) return false;
   }
+
+  // Domain filtering: when task.domain is set, reject models whose domains don't match
+  if (task && task.domain && task.domain !== 'both') {
+    const modelDomains = getDomains(model.id);
+    if (!domainMatches(task.domain, modelDomains)) return false;
+  }
+
   return true;
 }
 
@@ -163,34 +242,98 @@ function roleChain(role) {
   return idx >= 0 ? chain.slice(idx) : [role];
 }
 
-export function pickBest(role, ledger, modelsData) {
+export function pickBest(role, ledger, modelsData, task) {
+  const t = task || { domain: 'both' };
   const models = modelsData.models || [];
+  const cmp = rankCmp(ledger, modelsData);
+
+  if (role === 'cyber') {
+    const candidates = models.filter(m => isCyberModel(m) && isEligible(m, ledger, modelsData, t));
+    candidates.sort((a, b) => (cyberPriorityIndex(a) - cyberPriorityIndex(b)) || cmp(a, b));
+    return candidates[0] || null;
+  }
+
   const chain = roleChain(role);
 
   for (const r of chain) {
-    const candidates = models.filter(m => m.role === r && isEligible(m, ledger, modelsData));
+    const minIntel = MIN_INTEL[r] ?? 0;
+    const candidates = models.filter(m => m.role === r && isEligible(m, ledger, modelsData, t) && (m.intelligence || 50) >= minIntel);
     if (candidates.length === 0) continue;
 
-    candidates.sort((a, b) => {
-      if (effectiveScore(b, ledger) !== effectiveScore(a, ledger)) return effectiveScore(b, ledger) - effectiveScore(a, ledger);
-
-      const aFree = a.salary_dispatches === 'inf' || (a.quota_pool && modelsData.quotas[a.quota_pool]?.limit === '~1000/mo, 20 RPM (trial key)');
-      const bFree = b.salary_dispatches === 'inf' || (b.quota_pool && modelsData.quotas[b.quota_pool]?.limit === '~1000/mo, 20 RPM (trial key)');
-      if (aFree !== bFree) return aFree ? -1 : 1;
-
-      const aPool = a.quota_pool ? parseLimit(modelsData.quotas[a.quota_pool]?.limit) : Infinity;
-      const bPool = b.quota_pool ? parseLimit(modelsData.quotas[b.quota_pool]?.limit) : Infinity;
-      if (aPool !== bPool) return aPool - bPool;
-
-      return a.id.localeCompare(b.id);
-    });
-
+    candidates.sort(cmp);
     return candidates[0];
   }
+
+  // Fallback to unfiltered behavior if no filtered candidate in any role
+  for (const r of chain) {
+    const candidates = models.filter(m => m.role === r && isEligible(m, ledger, modelsData, t));
+    if (candidates.length === 0) continue;
+
+    candidates.sort(cmp);
+    return candidates[0];
+  }
+
   return null;
 }
 
-function formatPick(model, ledger, modelsData) {
+// Shared ranking comparator (same tiebreak order pickBest uses): effectiveScore desc,
+// then free-first, then smaller pool-limit first, then id.
+function rankCmp(ledger, modelsData) {
+  return (a, b) => {
+    const sb = effectiveScore(b, ledger), sa = effectiveScore(a, ledger);
+    if (sb !== sa) return sb - sa;
+    const aFree = a.salary_dispatches === 'inf' || (a.quota_pool && modelsData.quotas[a.quota_pool]?.limit === '~1000/mo, 20 RPM (trial key)');
+    const bFree = b.salary_dispatches === 'inf' || (b.quota_pool && modelsData.quotas[b.quota_pool]?.limit === '~1000/mo, 20 RPM (trial key)');
+    if (aFree !== bFree) return aFree ? -1 : 1;
+    const aPool = a.quota_pool ? parseLimit(modelsData.quotas[a.quota_pool]?.limit) : Infinity;
+    const bPool = b.quota_pool ? parseLimit(modelsData.quotas[b.quota_pool]?.limit) : Infinity;
+    if (aPool !== bPool) return aPool - bPool;
+    return a.id.localeCompare(b.id);
+  };
+}
+
+// Dynamic handover chain: the best currently-eligible models to hand to, ranked like pickBest,
+// walking the role chain (code -> grind, deep -> analysis -> code -> grind), excluding the
+// primary pick and any ineligible (exhausted/choked/dead/salary-spent) model. Per-MODEL only:
+// no lane grouping or lane gating; a model is never skipped because a lane-sibling failed.
+export function computeHandoverChain(primaryModel, role, ledger, modelsData, limit = 8, task) {
+  const t = task || { domain: 'both' };
+  const models = modelsData.models || [];
+  const cmp = rankCmp(ledger, modelsData);
+  const chain = roleChain(role || primaryModel?.role);
+  const seen = new Set(primaryModel ? [primaryModel.id] : []);
+  const out = [];
+
+  for (const r of chain) {
+    const minIntel = MIN_INTEL[r] ?? 0;
+    const tier = models
+      .filter(m => m.role === r && !seen.has(m.id) && isEligible(m, ledger, modelsData, t) && (m.intelligence || 50) >= minIntel)
+      .sort(cmp);
+    for (const m of tier) {
+      if (out.length >= limit) return out;
+      out.push(m.id);
+      seen.add(m.id);
+    }
+  }
+
+  // Fallback: if floor filtering yielded nothing (or fewer than limit), fill remaining from sub-floor models
+  if (out.length === 0) {
+    for (const r of chain) {
+      const tier = models
+        .filter(m => m.role === r && !seen.has(m.id) && isEligible(m, ledger, modelsData, t))
+        .sort(cmp);
+      for (const m of tier) {
+        if (out.length >= limit) return out;
+        out.push(m.id);
+        seen.add(m.id);
+      }
+    }
+  }
+
+  return out;
+}
+
+export function formatPick(model, ledger, modelsData, task) {
   if (!model) return { model: null, reason: 'no eligible model in role chain' };
 
   const salary = model.salary_dispatches === 'inf' ? Infinity : (model.salary_dispatches || 0);
@@ -215,7 +358,7 @@ function formatPick(model, ledger, modelsData) {
     cost_salary_usd: typeof model.cost_salary_usd === 'number' ? model.cost_salary_usd : null,
     tokens_spent: ledger.tokens[model.id] || 0,
     token_salary: typeof model.token_salary === 'number' ? model.token_salary : null,
-    handover_to: model.handover_to || []
+    handover_to: computeHandoverChain(model, model.role, ledger, modelsData, 8, task)
   };
 }
 
@@ -223,13 +366,15 @@ async function cmdPick(args) {
   const role = args['--role'];
   const mission = args['--mission'];
   if (!role || !mission) {
-    console.error('Usage: pick --role <role> --mission <id>');
+    console.error('Usage: pick --role <role> --mission <id> [--domain <cyber|other|both>]');
     process.exit(1);
   }
+  const domain = args['--domain'] || 'both';
+  const task = { domain };
   const modelsData = loadModels();
   const ledger = loadLedger(mission);
-  const model = pickBest(role, ledger, modelsData);
-  console.log(JSON.stringify(formatPick(model, ledger, modelsData)));
+  const model = pickBest(role, ledger, modelsData, task);
+  console.log(JSON.stringify(formatPick(model, ledger, modelsData, task)));
 }
 
 async function cmdSpend(args) {
@@ -238,6 +383,8 @@ async function cmdSpend(args) {
     console.error('Usage: spend --role <role> --mission <id>  OR  spend --model <id> --mission <id>');
     process.exit(1);
   }
+  const domain = args['--domain'] || 'both';
+  const task = { domain };
   const modelsData = loadModels();
   const ledger = loadLedger(mission);
 
@@ -248,7 +395,7 @@ async function cmdSpend(args) {
       console.error('Usage: spend --role <role> --mission <id>  OR  spend --model <id> --mission <id>');
       process.exit(1);
     }
-    const model = pickBest(role, ledger, modelsData);
+    const model = pickBest(role, ledger, modelsData, task);
     if (!model) {
       console.log(JSON.stringify({ model: null, reason: 'no eligible model in role chain' }));
       return;
@@ -321,17 +468,9 @@ async function cmdChoke(args) {
         }
       }
     }
-    // Find handover from the target model
-    let ht = null;
-    if (targetModel?.handover_to) {
-      for (const h of targetModel.handover_to) {
-        const hModel = modelsData.models.find(m => m.id === h);
-        if (hModel && isEligible(hModel, l2, modelsData)) {
-          ht = h;
-          break;
-        }
-      }
-    }
+    // Find handover from the target model — dynamic: the best model eligible RIGHT NOW
+    // (l2 already has the target, and any --pool siblings, in chokes, so they are excluded).
+    const ht = computeHandoverChain(targetModel, targetModel?.role, l2, modelsData)[0] || null;
     l2.handovers.push({ from: modelId, to: ht, why });
     saveLedger(mission, l2);
     handoverToRes = ht;
@@ -559,4 +698,14 @@ async function main() {
   }
 
 }
-main();
+const IS_MAIN = (() => {
+  try {
+    return process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch { return false; }
+})();
+if (IS_MAIN) {
+  main();
+}
+
+// Reset cached domain rules (for testing)
+export function _resetDomainRules() { _domainRules = null; }

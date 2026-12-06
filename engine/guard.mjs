@@ -1,4 +1,4 @@
-// guard.mjs - snapshot critical config files before a dispatch, restore them if the dispatch mutated them.
+// guard.mjs — snapshot critical config files before a dispatch, restore them if the dispatch mutated them.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 export function snapshotCritical(dir) {
