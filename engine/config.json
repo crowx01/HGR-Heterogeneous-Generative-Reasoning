@@ -71,6 +71,71 @@
     "aider-sn-code": {
       "implementer": "aider",
       "model": "sambanova/DeepSeek-V3.1"
+    },
+    "cf-deepseek": {
+      "implementer": "aider",
+      "model": "cloudflare/@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"
+    },
+    "cf-glm": {
+      "implementer": "aider",
+      "model": "cloudflare/@cf/zai-org/glm-4.7-flash"
+    },
+    "ernie-flash": {
+      "implementer": "opencode",
+      "model": "baidu/ernie-5.5-flash-preview:free"
+    },
+    "flint-free": {
+      "implementer": "opencode",
+      "model": "recursive/flint-v1.0:free"
     }
+  },
+  "domain_rules": {
+    "default_domain": "both",
+    "cyber_patterns": [
+      "flash",
+      "deepseek",
+      "glm",
+      "nemotron-ultra",
+      "mistral-large",
+      "gpt-oss",
+      "opus-thinking",
+      "flint",
+      "iceman",
+      "beam",
+      "longcat",
+      "minimax",
+      "mimo",
+      "inkling"
+    ],
+    "other_patterns": [
+      "cohere",
+      "aya",
+      "muse",
+      "gemma",
+      "liquid",
+      "dots",
+      "north-mini",
+      "poolside",
+      "xingchen",
+      "bolt",
+      "lightning"
+    ],
+    "both_patterns": [
+      "nemotron-ultra-550b",
+      "mistral-large-4",
+      "gpt-oss-120b",
+      "opus-4-6-thinking",
+      "sonnet-4-6"
+    ],
+    "cyber_skills": [
+      "pentesting-agent",
+      "sqli",
+      "ssrf",
+      "idor",
+      "validator",
+      "code-review",
+      "security-review"
+    ],
+    "soft_gate_env": "ALLOW_DOMAIN_OVERRIDE"
   }
 }

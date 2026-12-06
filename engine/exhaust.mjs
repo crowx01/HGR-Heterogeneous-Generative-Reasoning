@@ -1,4 +1,4 @@
-// exhaust.mjs - per-model quota exhaustion tracking for the delegation economy.
+// exhaust.mjs — per-model quota exhaustion tracking for the delegation economy.
 // A 429/RESOURCE_EXHAUSTED marks ONLY the failing model, never its pool or sibling models.
 
 export function parseResetMs(text) {
@@ -24,6 +24,13 @@ export function parseResetMs(text) {
   const mBare = text.match(/(?<![\w.])(\d+)s(?![\w])/i);
   if (mBare) {
     return parseInt(mBare[1], 10) * 1000;
+  }
+
+  // 4. Daily free-tier caps (e.g. OpenRouter "free-models-per-day") reset at 00:00 UTC.
+  if (/free-models-per-day|per[-\s]?day|daily limit/i.test(text)) {
+    const now = new Date();
+    const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0);
+    return next - now.getTime();
   }
 
   return null;

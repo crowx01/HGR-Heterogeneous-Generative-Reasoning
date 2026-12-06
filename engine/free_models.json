@@ -1,6 +1,6 @@
 {
   "version": "free-models.v1",
-  "generated": "2026-11-04T14:49:18.285Z",
+  "generated": "2026-12-06T09:17:32.146Z",
   "note": "Live-tiered by live-tier.mjs: enumerated + probed; imposters/phantoms dropped; kept answered+throttled.",
   "pools": {
     "openrouter_free": {
@@ -14,15 +14,19 @@
       "count": 12,
       "models": [
         {
-          "id": "liquid/lfm-2.5-2.6b:free",
+          "id": "liquid/lfm-3-1.7b:free",
           "ctx": 0
         },
         {
-          "id": "nvidia/nemotron-3.5-super-vl:free",
+          "id": "~recursive/flint-latest:free",
           "ctx": 0
         },
         {
-          "id": "cohere/north-mini-code:free",
+          "id": "recursive/flint-v1.1:free",
+          "ctx": 0
+        },
+        {
+          "id": "baidu/ernie-5.5-flash-preview:free",
           "ctx": 0
         },
         {
@@ -30,11 +34,11 @@
           "ctx": 0
         },
         {
-          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "id": "nvidia/nemotron-3.5-super-vl:free",
           "ctx": 0
         },
         {
-          "id": "xingchen-agi/xing4.0-29b-a4b:free",
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
           "ctx": 0
         },
         {
@@ -50,15 +54,11 @@
           "ctx": 0
         },
         {
-          "id": "stealth/crouton-alpha",
+          "id": "stealth/tinsel-alpha",
           "ctx": 0
         },
         {
-          "id": "dots-studio/dots-3-note-preview:free",
-          "ctx": 0
-        },
-        {
-          "id": "recursive/flint-v1.0:free",
+          "id": "particle-ai/particle-1:free",
           "ctx": 0
         }
       ]
@@ -71,30 +71,10 @@
       "endpoint": "https://integrate.api.nvidia.com/v1",
       "shared": false,
       "daily_limit": null,
-      "count": 9,
+      "count": 11,
       "models": [
         {
-          "id": "nvidia_nim/meta/muse-glimmer-30b",
-          "ctx": 0
-        },
-        {
           "id": "nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-          "ctx": 0
-        },
-        {
-          "id": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
-          "ctx": 0
-        },
-        {
-          "id": "nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
-          "ctx": 0
-        },
-        {
-          "id": "nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
-          "ctx": 0
-        },
-        {
-          "id": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
           "ctx": 0
         },
         {
@@ -102,11 +82,39 @@
           "ctx": 0
         },
         {
+          "id": "nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
+          "ctx": 0
+        },
+        {
+          "id": "nvidia_nim/nvidia/ising-calibration-1.5-31b",
+          "ctx": 0
+        },
+        {
+          "id": "nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
+          "ctx": 0
+        },
+        {
+          "id": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+          "ctx": 0
+        },
+        {
+          "id": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "ctx": 0
+        },
+        {
           "id": "nvidia_nim/poolside/laguna-xs-2.1",
           "ctx": 0
         },
         {
-          "id": "nvidia_nim/minimaxai/minimax-m3.1-flash",
+          "id": "nvidia_nim/stepfun-ai/step-5-preview",
+          "ctx": 0
+        },
+        {
+          "id": "nvidia_nim/thinkingmachines/inkling-2-small",
+          "ctx": 0
+        },
+        {
+          "id": "nvidia_nim/moonshotai/kimi-k3.1-pro",
           "ctx": 0
         }
       ]
@@ -119,18 +127,10 @@
       "endpoint": "https://api.sambanova.ai/v1",
       "shared": false,
       "daily_limit": null,
-      "count": 3,
+      "count": 1,
       "models": [
         {
-          "id": "sambanova/Meta-Llama-3.3-70B-Instruct",
-          "ctx": 0
-        },
-        {
-          "id": "sambanova/MiniMax-M3.1-Flash",
-          "ctx": 0
-        },
-        {
-          "id": "sambanova/gemma-4-31B-it",
+          "id": "sambanova/GLM-5.3",
           "ctx": 0
         }
       ]
@@ -146,23 +146,7 @@
       "count": 13,
       "models": [
         {
-          "id": "command-a-reasoning-08-2025",
-          "ctx": 0
-        },
-        {
-          "id": "command-a-plus-05-2026",
-          "ctx": 0
-        },
-        {
           "id": "c4ai-aya-expanse-32b",
-          "ctx": 0
-        },
-        {
-          "id": "command-r-plus-08-2024",
-          "ctx": 0
-        },
-        {
-          "id": "command-r-08-2024",
           "ctx": 0
         },
         {
@@ -170,7 +154,11 @@
           "ctx": 0
         },
         {
-          "id": "command-r7b-arabic-02-2025",
+          "id": "command-r-plus-08-2024",
+          "ctx": 0
+        },
+        {
+          "id": "command-a-plus-05-2026",
           "ctx": 0
         },
         {
@@ -178,15 +166,7 @@
           "ctx": 0
         },
         {
-          "id": "tiny-aya-fire",
-          "ctx": 0
-        },
-        {
           "id": "north-mini-code-1.0",
-          "ctx": 0
-        },
-        {
-          "id": "tiny-aya-global",
           "ctx": 0
         },
         {
@@ -194,7 +174,27 @@
           "ctx": 0
         },
         {
+          "id": "tiny-aya-fire",
+          "ctx": 0
+        },
+        {
+          "id": "command-r-08-2024",
+          "ctx": 0
+        },
+        {
+          "id": "tiny-aya-global",
+          "ctx": 0
+        },
+        {
           "id": "tiny-aya-water",
+          "ctx": 0
+        },
+        {
+          "id": "command-r7b-arabic-02-2025",
+          "ctx": 0
+        },
+        {
+          "id": "command-a-reasoning-08-2025",
           "ctx": 0
         }
       ]
@@ -210,6 +210,70 @@
       "count": 0,
       "models": []
     },
+    "cloudflare_free": {
+      "providers": [
+        "aider"
+      ],
+      "model_prefix": "cloudflare/",
+      "endpoint": "https://api.cloudflare.com/client/v4",
+      "shared": false,
+      "daily_limit": null,
+      "count": 13,
+      "models": [
+        {
+          "id": "cloudflare/@cf/zai-org/glm-4.7-flash",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/ibm-granite/granite-4.0-h-micro",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/aisingapore/gemma-sea-lion-v4-27b-it",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/openai/gpt-oss-120b",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/qwen/qwen2.5-coder-32b-instruct",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/mistralai/mistral-small-3.1-24b-instruct",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/openai/gpt-oss-20b",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/qwen/qwen3.8-27b",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/mistral/mistral-7b-instruct-v0.2-lora",
+          "ctx": 0
+        },
+        {
+          "id": "cloudflare/@cf/google/gemma-4-26b-a4b-it",
+          "ctx": 0
+        }
+      ]
+    },
     "kilo_subscription": {
       "providers": [
         "kilo"
@@ -218,18 +282,18 @@
       "endpoint": "Kilo Gateway (oauth)",
       "shared": false,
       "daily_limit": null,
-      "count": 8,
+      "count": 10,
       "models": [
         {
-          "id": "kilo/cohere/north-mini-code:free",
-          "ctx": 0
-        },
-        {
-          "id": "kilo/dots-studio/dots-3-note-preview:free",
+          "id": "kilo/baidu/ernie-5.5-flash-preview:free",
           "ctx": 0
         },
         {
           "id": "kilo/kilo-auto/free",
+          "ctx": 0
+        },
+        {
+          "id": "kilo/liquid/lfm-3-1.7b:free",
           "ctx": 0
         },
         {
@@ -249,7 +313,71 @@
           "ctx": 0
         },
         {
-          "id": "kilo/reflection/beam-free",
+          "id": "kilo/particle-ai/particle-1:free",
+          "ctx": 0
+        },
+        {
+          "id": "kilo/recursive/flint-v1.1:free",
+          "ctx": 0
+        },
+        {
+          "id": "kilo/scaledown/toolcall:free",
+          "ctx": 0
+        }
+      ]
+    },
+    "opencode_gateway": {
+      "providers": [
+        "opencode"
+      ],
+      "model_prefix": "",
+      "endpoint": "opencode hosted gateway",
+      "shared": false,
+      "daily_limit": null,
+      "count": 11,
+      "models": [
+        {
+          "id": "opencode/deepseek-v4.1-flash-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/flint-40b-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/hy4-flash-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/iceman-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/mimo-v2.6-flash-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/nemotron-3.5-lightning-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/nemotron-3.5-super-vl-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/seaglass-alpha-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/subq-savant-1.4-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/tidepool-alpha-free",
+          "ctx": 0
+        },
+        {
+          "id": "opencode/tinsel-alpha-free",
           "ctx": 0
         }
       ]
@@ -262,30 +390,42 @@
       "endpoint": "Antigravity CLI (own metered quota)",
       "shared": false,
       "daily_limit": null,
-      "count": 6,
+      "count": 4,
       "models": [
         {
-          "id": "gemini-3.8-flash-high",
+          "id": "gemini-4-hydrogen-high",
           "ctx": 0
         },
         {
-          "id": "gemini-3.8-flash-medium",
+          "id": "gemini-4-hydrogen-xhigh",
           "ctx": 0
         },
         {
-          "id": "gemini-3.8-flash-low",
+          "id": "gemini-4-hydrogen-medium",
           "ctx": 0
         },
         {
-          "id": "claude-sonnet-4-6",
+          "id": "gemini-4-hydrogen-low",
+          "ctx": 0
+        }
+      ]
+    },
+    "cline": {
+      "providers": [
+        "cline"
+      ],
+      "model_prefix": "",
+      "endpoint": "cline CLI (gateway + openrouter)",
+      "shared": false,
+      "daily_limit": null,
+      "count": 2,
+      "models": [
+        {
+          "id": "cline/cline-free/nemotron-3.5-super-vl",
           "ctx": 0
         },
         {
-          "id": "claude-opus-4-6-thinking",
-          "ctx": 0
-        },
-        {
-          "id": "gpt-oss-120b-medium",
+          "id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
           "ctx": 0
         }
       ]
