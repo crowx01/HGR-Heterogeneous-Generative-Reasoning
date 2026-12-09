@@ -70,18 +70,3 @@ Enable it with `./install-subagent-hijack.sh`, which prompts for the target clau
 ```
 
 Disable with `./install-subagent-hijack.sh --disable`, which comments both `Environment=` lines back out and restarts the service. Caveats: only the `kilo~` lane preserves `tool_use` blocks end-to-end; `opencode`/`cline`/`agy` lanes drop tool calls. The hijacked model may hallucinate its identity and claim to be Claude. The hijack is per-slot: pick an underused `claude-*` slot you do not need the real model for.
-
----
-## Subagent hijack: free models as native subagent cards
-
-The proxy can hijack any `claude-*` model id and route its requests to a free fleet model instead, so a fleet model appears as a native Claude Code subagent card (model picker / Task tool model override). Claude Code still sends requests for that model id and renders the result as a subagent card, but the actual inference runs on the selected free model behind the proxy.
-
-Enable it with `./install-subagent-hijack.sh`, which prompts for the target claude slot and free model id, defaulting to `kilo~nvidia/nemotron-3-ultra-550b-a55b:free` routed to `claude-haiku-5-5`. To use a different slot pass `--target claude-sonnet-4-5` or `--target claude-haiku-5-5`. To use a different free model pass `--model kilo~meta/muse-ember-1.1:free`, or any other id from `/v1/models` that is not `claude-*`/`anthropic`.
-
-```bash
-./install-subagent-hijack.sh
-./install-subagent-hijack.sh --target claude-sonnet-4-5 --model kilo~meta/muse-ember-1.1:free
-./install-subagent-hijack.sh --disable
-```
-
-Disable with `./install-subagent-hijack.sh --disable`, which comments both `Environment=` lines back out and restarts the service. Caveats: only the `kilo~` lane preserves `tool_use` blocks end-to-end; `opencode`/`cline`/`agy` lanes drop tool calls. The hijacked model may hallucinate its identity and claim to be Claude. The hijack is per-slot: pick an underused `claude-*` slot you do not need the real model for.
