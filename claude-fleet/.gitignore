@@ -1,0 +1,9 @@
+node_modules/
+credentials.json
+auth.json
+*.bak-*
+fleet-shared.jsonl
+.lock
+*.log
+.env
+.env.*

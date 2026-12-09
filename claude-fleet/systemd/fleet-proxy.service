@@ -1,0 +1,12 @@
+[Unit]
+Description=Claude fleet proxy (OpenAI-compatible router for Pro OAuth + free fleet)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env node %h/.claude-fleet/fleet-proxy.mjs
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
