@@ -4,6 +4,9 @@ After=network-online.target
 
 [Service]
 Type=simple
+# Uncomment to route a specific claude-* slot to a free fleet model (see install-subagent-hijack.sh)
+#Environment=FLEET_HIJACK_CLAUDE=kilo~nvidia/nemotron-3-ultra-550b-a55b:free
+#Environment=FLEET_HIJACK_TARGET=claude-haiku-5-5
 ExecStart=/usr/bin/env node %h/.claude-fleet/fleet-proxy.mjs
 Restart=on-failure
 RestartSec=3

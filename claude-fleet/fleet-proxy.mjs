@@ -7,7 +7,7 @@
 // headless per request (text only, no Claude-Code tools). No deps. localhost only.
 import http from "node:http";
 import { execFile } from "node:child_process";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 
@@ -19,16 +19,59 @@ const KILO_BASE = "https://api.kilo.ai/api/openrouter/v1";
 
 const kiloToken = () => { try { return JSON.parse(readFileSync(join(homedir(), ".local/share/kilo/auth.json"))).kilo.access; } catch { return null; } };
 // real Claude: OAuth access token from the clauth Anthropic (Pro) profile, read fresh each request
-const anthropicToken = () => { try { return JSON.parse(readFileSync(join(homedir(), ".clauth/profiles/Anthropic/credentials.json"))).claudeAiOauth.accessToken; } catch { return null; } };
+// auto-refreshes via refresh_token when within 60s of expiry (endpoint/client_id from clauth binary)
+// Claude Code refreshes its own creds in place; clauth's profile copy goes stale and gets revoked.
+// prefer the live Claude Code creds; fall back to the clauth profile copy.
+const LIVE_CREDS_PATH = join(homedir(), ".claude/.credentials.json");
+const PROFILE_CREDS_PATH = join(homedir(), ".clauth/profiles/Anthropic/credentials.json");
+const pickCredsPath = () => { try { readFileSync(LIVE_CREDS_PATH); return LIVE_CREDS_PATH; } catch { return PROFILE_CREDS_PATH; } };
+const OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
+const OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+let _refreshing = null;
+const anthropicToken = async (force = false) => {
+  let creds; try { creds = JSON.parse(readFileSync(pickCredsPath())); } catch { return null; }
+  const o = creds.claudeAiOauth; if (!o) return null;
+  if (!force && o.expiresAt && o.expiresAt > Date.now() + 60_000) return o.accessToken;
+  if (!o.refreshToken) return o.accessToken || null;
+  if (!_refreshing) _refreshing = (async () => {
+    try {
+      const r = await fetch(OAUTH_TOKEN_URL, { method: "POST",
+        headers: { "content-type": "application/json", "accept": "application/json, text/plain, */*" },
+        body: JSON.stringify({ grant_type: "refresh_token", refresh_token: o.refreshToken, client_id: OAUTH_CLIENT_ID }) });
+      if (!r.ok) { console.error("[fleet-proxy] oauth refresh failed", r.status, (await r.text().catch(()=>""))?.slice(0,200)); return o.accessToken; }
+      const j = await r.json();
+      const upd = { ...creds, claudeAiOauth: { ...o,
+        accessToken: j.access_token || o.accessToken,
+        refreshToken: j.refresh_token || o.refreshToken,
+        expiresAt: Date.now() + ((j.expires_in || 3600) * 1000) } };
+      const target = pickCredsPath();
+      const tmp = target + ".tmp"; writeFileSync(tmp, JSON.stringify(upd, null, 2), { mode: 0o600 });
+      renameSync(tmp, target);
+      console.error("[fleet-proxy] oauth refreshed, expiresAt=" + new Date(upd.claudeAiOauth.expiresAt).toISOString());
+      return upd.claudeAiOauth.accessToken;
+    } finally { _refreshing = null; }
+  })();
+  return await _refreshing;
+};
 const ANTHROPIC_UPSTREAM = "https://api.anthropic.com/v1/messages";
 // transparent pass-through of a Claude request to Anthropic (body unchanged; only auth swapped to OAuth)
 async function anthropicPassthrough(res, rawBody, clientBeta) {
-  const tok = anthropicToken();
-  if (!tok) return sendJson(res, 502, { type: "error", error: { type: "api_error", message: "no Anthropic OAuth token (run clauth / clauth start Anthropic once)" } });
   const betas = new Set((clientBeta || "").split(",").map((s) => s.trim()).filter(Boolean));
   betas.add("oauth-2025-04-20");
-  const up = await fetch(ANTHROPIC_UPSTREAM, { method: "POST", body: rawBody, headers: {
-    "authorization": `Bearer ${tok}`, "anthropic-version": "2023-06-01", "anthropic-beta": [...betas].join(","), "content-type": "application/json" } });
+  const doFetch = async (force) => {
+    const tok = await anthropicToken(force);
+    if (!tok) return null;
+    return fetch(ANTHROPIC_UPSTREAM, { method: "POST", body: rawBody, headers: {
+      "authorization": `Bearer ${tok}`, "anthropic-version": "2023-06-01", "anthropic-beta": [...betas].join(","), "content-type": "application/json" } });
+  };
+  let up = await doFetch(false);
+  if (!up) return sendJson(res, 502, { type: "error", error: { type: "api_error", message: "no Anthropic OAuth token (run clauth / clauth start Anthropic once)" } });
+  if (up.status === 401) {
+    try { await up.body?.cancel?.(); } catch {}
+    console.error("[fleet-proxy] upstream 401, force-refreshing token and retrying once");
+    const retry = await doFetch(true);
+    if (retry) up = retry;
+  }
   res.writeHead(up.status, { "content-type": up.headers.get("content-type") || "application/json" });
   if (up.body) { for await (const chunk of up.body) res.write(chunk); }
   res.end();
@@ -189,6 +232,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/v1/messages") {   // Anthropic (Claude Code)
       let raw = ""; for await (const c of req) raw += c;
       const p = JSON.parse(raw || "{}");
+      if (process.env.FLEET_HIJACK_CLAUDE && p.model === (process.env.FLEET_HIJACK_TARGET || "claude-haiku-5-5")) { console.log(`[fleet-hijack] ${p.model} -> ${process.env.FLEET_HIJACK_CLAUDE}`); p.model = process.env.FLEET_HIJACK_CLAUDE; }
       if (!String(p.model).includes("~")) return anthropicPassthrough(res, raw, req.headers["anthropic-beta"]); // real Claude -> Anthropic (Pro)
       const oaMessages = toOpenAIMessages(p.system, p.messages);
       const tools = toOpenAITools(p.tools);
