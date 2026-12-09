@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# opencode-mem <model> <prompt>
+# Same as agy-mem but for opencode (one-shot `opencode run -m`).
+set -euo pipefail
+. "$HOME/.local/lib/claude-fleet-system.sh"
+[ $# -ge 2 ] || { echo "usage: opencode-mem <model> <prompt>" >&2; exit 2; }
+MODEL="$1"; shift
+PROMPT="$*"
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+SYS=$(fleet_system_text)
+COMPOSED="[SYSTEM]
+$SYS
+
+[USER]
+$PROMPT"
+printf '%s' "$COMPOSED" > "$TMP/prompt.txt"
+
+# opencode flattens stdin/arg as the prompt; strip its "> " status lines
+RAW=$(opencode run -m "$MODEL" "$COMPOSED" 2>"$TMP/err" || true)
+# Strip opencode status lines ("> build · <model>") WITHOUT touching real markdown blockquotes
+RESP=$(printf '%s\n' "$RAW" | sed -E '/^> [a-zA-Z_][a-zA-Z0-9_-]* · /d; s/\x1b\[[0-9;]*m//g')
+printf '%s' "$RESP" > "$TMP/response.txt"
+
+fleet_log_call opencode "$MODEL" "$TMP/prompt.txt" "$TMP/response.txt" || true
+printf '%s\n' "$RESP"

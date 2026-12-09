@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# agy-mem <model> <prompt>
+# Prepends Claude's unified system prompt (CLAUDE.md + MEMORY.md) to a one-shot agy call.
+set -euo pipefail
+. "$HOME/.local/lib/claude-fleet-system.sh"
+[ $# -ge 2 ] || { echo "usage: agy-mem <model> <prompt>" >&2; exit 2; }
+MODEL="$1"; shift
+PROMPT="$*"
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+SYS=$(fleet_system_text)
+COMPOSED="[SYSTEM]
+$SYS
+
+[USER]
+$PROMPT"
+printf '%s' "$COMPOSED" > "$TMP/prompt.txt"
+
+# agy has no --system flag; we prepend to the prompt. --dangerously-skip-permissions keeps it non-interactive.
+agy --output-format json --dangerously-skip-permissions --model "$MODEL" "-p=$COMPOSED" > "$TMP/raw.json" 2>"$TMP/err" || true
+RESP=$(python3 -I -c "
+import json,sys,pathlib
+raw=pathlib.Path('$TMP/raw.json').read_text().strip()
+try:
+  d=json.loads(raw)
+  if d.get('status')=='SUCCESS': print(d.get('response',''), end='')
+  else: print('ERR:', d.get('error') or d.get('status'), end='')
+except Exception as e:
+  print('PARSE-ERR:', e, '|RAW:', raw[:400], end='')
+")
+printf '%s' "$RESP" > "$TMP/response.txt"
+
+fleet_log_call agy "$MODEL" "$TMP/prompt.txt" "$TMP/response.txt" || true
+printf '%s\n' "$RESP"

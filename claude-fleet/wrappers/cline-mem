@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# cline-mem <provider/model-or-model> <prompt>
+# Uses cline's native -s/--system flag so the memory/rules travel as a proper system prompt.
+# <model> accepts "provider/model-id" (e.g. "openai-compatible/mistralai/mistral-large-4-1t-a52b")
+# or bare "model-id" (defaults -P cline).
+set -euo pipefail
+. "$HOME/.local/lib/claude-fleet-system.sh"
+[ $# -ge 2 ] || { echo "usage: cline-mem <provider/model-or-model> <prompt>" >&2; exit 2; }
+SPEC="$1"; shift
+PROMPT="$*"
+
+# split "provider/model" on FIRST "/"
+if [[ "$SPEC" == */* ]]; then
+  PROVIDER="${SPEC%%/*}"
+  MODEL="${SPEC#*/}"
+else
+  PROVIDER="cline"
+  MODEL="$SPEC"
+fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+SYS=$(fleet_system_text)
+printf '%s' "$PROMPT" > "$TMP/prompt.txt"
+
+# cline emits JSONL streaming events; extract the final answer text
+RAW=$(cline -P "$PROVIDER" -m "$MODEL" --json -s "$SYS" "$PROMPT" 2>"$TMP/err" || true)
+RESP=$(printf '%s\n' "$RAW" | python3 -I -c "
+import json, sys
+out=''
+for line in sys.stdin:
+  line=line.strip()
+  if not line: continue
+  try: o=json.loads(line)
+  except: continue
+  if o.get('type')=='run_result' and isinstance(o.get('text'),str): out=o['text']
+  elif isinstance(o.get('content'),str): out=o['content']
+  elif o.get('message',{}).get('content') and isinstance(o['message']['content'],str): out=o['message']['content']
+print(out, end='')
+")
+printf '%s' "$RESP" > "$TMP/response.txt"
+
+fleet_log_call cline "$PROVIDER/$MODEL" "$TMP/prompt.txt" "$TMP/response.txt" || true
+printf '%s\n' "$RESP"
