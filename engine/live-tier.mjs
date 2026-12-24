@@ -270,6 +270,9 @@ if (STATUS) {
 
 // ---- enumerate + probe each keyed provider ----
 const pools = {};
+const prevFree = (() => { try { return JSON.parse(fs.readFileSync(`${DIR}/free_models.json`, 'utf8')).pools || {}; } catch { return {}; } })();
+// One slow or failed probe says little about a model that worked before.
+const wasListed = (pool, id) => (prevFree[pool]?.models || []).some(m => m.id === id);
 // A pool that cannot be reached this run (no network, no key, CLI missing) is simply not in
 // `pools`. Its last known rows are kept further down, so an outage never empties the roster.
 async function keyedPool(pool, cli, prefix, endpoint, listUrl, listHeaders, extract, toModel, probe) {
@@ -278,10 +281,12 @@ async function keyedPool(pool, cli, prefix, endpoint, listUrl, listHeaders, extr
   try { ids = extract(lr.json).filter(id => id && !NONCHAT.test(id)); } catch { ids = null; }
   if (!lr.ok || !ids) { console.log(pool, 'LIST ERR', lr.status); return; }
   const kept = [];
-  if (NOPROBE) { for (const id of ids) kept.push(id); }
+  let alive = 0;
+  if (NOPROBE) { alive = 1; for (const id of ids) kept.push(id); }
   else { const CONC = 6; let i = 0;
-    const work = async () => { while (i < ids.length) { const id = ids[i++]; const pr = await probe(toModel(id)); if (keep(pr.status, pr.txt)) kept.push(id); } };
+    const work = async () => { while (i < ids.length) { const id = ids[i++]; const pr = await probe(toModel(id)); if (keep(pr.status, pr.txt)) { kept.push(id); alive++; } else if ((pr.status === 0 || pr.status >= 500) && wasListed(pool, id)) kept.push(id); } };
     await Promise.all(Array.from({ length: CONC }, work)); }
+  if (!alive) { console.log(pool, 'no model answered'); return; } // down, not empty: the last known rows stay
   pools[pool] = { providers: [cli], model_prefix: prefix, endpoint, shared: false, daily_limit: null, count: kept.length, models: [...new Set(kept)].map(id => ({ id, ctx: 0 })) };
   console.log(pool, '->', kept.length, '/', ids.length);
 }
@@ -387,7 +392,6 @@ if (!NOPROBE) {
 }
 
 // ---- write free_models.json ----
-const prevFree = (() => { try { return JSON.parse(fs.readFileSync(`${DIR}/free_models.json`, 'utf8')).pools || {}; } catch { return {}; } })();
 // No model left also means not reached: a logged-out CLI prints an empty list, and a provider that
 // answers every probe with 401 or 503 is down, not empty.
 for (const p of Object.keys(pools)) if (!pools[p].count) delete pools[p];

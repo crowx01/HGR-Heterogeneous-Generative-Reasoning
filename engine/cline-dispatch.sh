@@ -3,7 +3,7 @@
 # cline's openai-compatible only stores one config at a time, so this script
 # re-auths before each dispatch based on the model prefix.
 #
-# Usage: cline-dispatch.sh <model> <prompt-or-brief-file>
+# Usage: cline-dispatch.sh <model> <prompt>
 # Models: @cf/* (cloudflare), nvidia_nim/* (nvidia NIM), openrouter/* (openrouter), * (default openrouter)
 set -euo pipefail
 source "${HOME}/.config/llm-keys.env"
@@ -34,8 +34,8 @@ case "$MODEL" in
     auth --provider openai-compatible \
       --apikey "$NVIDIA_NIM_API_KEY" \
       --baseurl "https://integrate.api.nvidia.com/v1" \
-      --modelid "$MODEL"
-    exec cline --provider openai-compatible --model "$MODEL" "$PROMPT"
+      --modelid "${MODEL#nvidia_nim/}"
+    exec cline --provider openai-compatible --model "${MODEL#nvidia_nim/}" "$PROMPT"
     ;;
   *)
     exec cline --provider openrouter --model "$MODEL" "$PROMPT"

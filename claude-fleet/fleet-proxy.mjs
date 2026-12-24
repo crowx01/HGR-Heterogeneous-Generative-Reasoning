@@ -7,7 +7,7 @@
 // headless per request (text only, no Claude-Code tools). No deps. localhost only.
 import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
@@ -56,13 +56,13 @@ const anthropicToken = async (force = false) => {
 };
 const ANTHROPIC_UPSTREAM = "https://api.anthropic.com/v1/messages";
 // transparent pass-through of a Claude request to Anthropic (body unchanged; only auth swapped to OAuth)
-async function anthropicPassthrough(res, rawBody, clientBeta) {
+async function anthropicPassthrough(res, rawBody, clientBeta, signal) {
   const betas = new Set((clientBeta || "").split(",").map((s) => s.trim()).filter(Boolean));
   betas.add("oauth-2025-04-20");
   const doFetch = async (force) => {
     const tok = await anthropicToken(force);
     if (!tok) return null;
-    return fetch(ANTHROPIC_UPSTREAM, { method: "POST", body: rawBody, headers: {
+    return fetch(ANTHROPIC_UPSTREAM, { method: "POST", body: rawBody, signal, headers: {
       "authorization": `Bearer ${tok}`, "anthropic-version": "2023-06-01", "anthropic-beta": [...betas].join(","), "content-type": "application/json" } });
   };
   let up = await doFetch(false);
@@ -84,19 +84,52 @@ const splitId = (raw) => { const i = String(raw).indexOf("~"); return i < 0 ? [n
 const ENV_ALLOW = ["PATH","HOME","LANG","LC_ALL","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","HTTPS_PROXY","HTTP_PROXY","NO_PROXY","GOOGLE_APPLICATION_CREDENTIALS","ANTHROPIC_API_KEY","OPENAI_API_KEY","NVIDIA_API_KEY","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AWS_SESSION_TOKEN","AWS_REGION","AWS_PROFILE","GEMINI_API_KEY","GROQ_API_KEY"];
 const childEnv = () => Object.fromEntries(ENV_ALLOW.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 const MAX_ARG_BYTES = 128 * 1024 - 1; // Linux limit for one argument, and these CLIs take the prompt as one
-const runCli = (bin, args) => new Promise((resolve, reject) => {
+const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+// The CLI gets its own process group, so a timeout or a client that went away also ends what it started.
+const runCli = (bin, args, signal) => new Promise((resolve, reject) => {
   if (args.some((a) => Buffer.byteLength(a) > MAX_ARG_BYTES)) return reject(Object.assign(new Error(`prompt too long for ${bin}: it takes the prompt as one argument, limit 128 KB. Use a kilo~ model for long contexts.`), { status: 413 }));
+  if (signal?.aborted) return reject(new Error(`${bin}: client disconnected`));
   const cwd = mkdtempSync(join(tmpdir(), "fleetproxy-"));
-  execFile(bin, args, { cwd, timeout: CLI_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024, env: childEnv() },
-    (err, stdout, stderr) => { try { rmSync(cwd, { recursive: true, force: true }); } catch {}
-      if (err && !stdout) return reject(new Error((stderr || err.message || "cli failed").slice(0, 500)));
-      resolve(stripAnsi(stdout || "").trim()); });
+  // stdin closed: a CLI that waits for piped input would hang until the timeout.
+  const child = spawn(bin, args, { cwd, env: childEnv(), detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const out = [], err = [];
+  let size = 0, stopped = null;
+  const kill = (sig) => { try { process.kill(-child.pid, sig); } catch {} };
+  const stop = (why) => { if (stopped) return; stopped = why; kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 3000).unref(); };
+  const onAbort = () => stop("client disconnected");
+  const timer = setTimeout(() => stop(`timed out after ${CLI_TIMEOUT_MS / 1000}s`), CLI_TIMEOUT_MS);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const collect = (list) => (d) => { size += d.length; if (size > MAX_OUTPUT_BYTES) stop("too much output"); else list.push(d); };
+  child.stdout.on("data", collect(out));
+  child.stderr.on("data", collect(err));
+  let settled = false;
+  const finish = (failure) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    try { rmSync(cwd, { recursive: true, force: true }); } catch {}
+    const text = (list) => stripAnsi(Buffer.concat(list).toString("utf8")).trim();
+    if (failure) return reject(new Error(`${bin}: ${failure}${stopped ? "" : ` ${(text(err) || text(out)).slice(-500)}`}`.trim()));
+    resolve(text(out));
+  };
+  child.on("error", (e) => finish(e.message));
+  // Partial output of a failed run is not an answer, so the caller gets an error.
+  child.on("close", (code, sig) => finish(stopped || (code === 0 ? null : `exited with ${code ?? sig}.`)));
 });
 
 // ---- Anthropic <-> OpenAI translation -----------------------------------------
 const sysText = (system) => !system ? "" : (typeof system === "string" ? system : system.map((b) => b.text || "").join("\n"));
-const textOf = (content) => typeof content === "string" ? content
-  : (content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+
+const IMAGE_OMITTED = "[image omitted]";
+// An OpenAI message's content as plain text, for the CLIs that take nothing else.
+const plainText = (content) => typeof content === "string" ? content
+  : (content || []).map((part) => part.type === "text" ? part.text : part.type === "image_url" ? IMAGE_OMITTED : "").join("");
+const toImagePart = ({ source = {} }) => ({ type: "image_url", image_url: { url: source.type === "base64" ? `data:${source.media_type};base64,${source.data}` : source.url } });
+const toolResultText = (b) => {
+  const text = typeof b.content === "string" ? b.content : (b.content || []).map((c) => c.type === "text" ? c.text : c.type === "image" ? IMAGE_OMITTED : "").join("");
+  return b.is_error ? `Error: ${text}` : text;
+};
 
 // Anthropic messages -> OpenAI messages (expands tool_use/tool_result)
 function toOpenAIMessages(system, messages) {
@@ -104,15 +137,20 @@ function toOpenAIMessages(system, messages) {
   const s = sysText(system); if (s) out.push({ role: "system", content: s });
   for (const m of messages || []) {
     if (typeof m.content === "string") { out.push({ role: m.role, content: m.content }); continue; }
-    const text = [], toolCalls = [], toolResults = [];
+    const text = [], toolCalls = [], toolResults = [], images = [];
     for (const b of m.content || []) {
       if (b.type === "text") text.push(b.text);
       else if (b.type === "tool_use") toolCalls.push({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input || {}) } });
-      else if (b.type === "tool_result") toolResults.push({ tool_call_id: b.tool_use_id, content: typeof b.content === "string" ? b.content : textOf(b.content) });
+      else if (b.type === "tool_result") toolResults.push({ tool_call_id: b.tool_use_id, content: toolResultText(b) });
+      else if (b.type === "image") images.push(toImagePart(b));
     }
     if (m.role === "assistant") out.push({ role: "assistant", content: text.join("") || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
-    else { if (text.join("")) out.push({ role: "user", content: text.join("") });
-      for (const tr of toolResults) out.push({ role: "tool", tool_call_id: tr.tool_call_id, content: tr.content }); }
+    else {
+      // Results first: they have to follow the assistant message that asked for them.
+      for (const tr of toolResults) out.push({ role: "tool", tool_call_id: tr.tool_call_id, content: tr.content });
+      if (images.length) out.push({ role: "user", content: [...(text.length ? [{ type: "text", text: text.join("") }] : []), ...images] });
+      else if (text.join("")) out.push({ role: "user", content: text.join("") });
+    }
   }
   return out;
 }
@@ -132,40 +170,40 @@ function toAnthropicContent(msg) {
 }
 
 // ---- backends: return an OpenAI-style {message, finish_reason, usage} ----------
-async function callKilo(model, oaMessages, tools, max_tokens) {
+async function callKilo(model, oaMessages, tools, max_tokens, signal) {
   const t = kiloToken(); if (!t) throw new Error("kilo: not logged in (run `kilo`)");
   const body = { model, messages: oaMessages, max_tokens: max_tokens || 1024 };
   if (tools && tools.length) { body.tools = tools; body.tool_choice = "auto"; }
-  const r = await fetch(`${KILO_BASE}/chat/completions`, { method: "POST", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(`${KILO_BASE}/chat/completions`, { method: "POST", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   const j = await r.json();
   if (!r.ok) throw new Error(`kilo ${r.status}: ${JSON.stringify(j).slice(0, 300)}`);
   const c = j.choices?.[0] || {};
   return { message: c.message || { content: "" }, finish_reason: c.finish_reason || "stop", usage: j.usage || {} };
 }
-async function callShell(cli, model, oaMessages) {
-  const prompt = oaMessages.map((m) => m.role === "user" ? (m.content || "") : `[${m.role}]\n${m.content || ""}`).join("\n\n").trim();
+async function callShell(cli, model, oaMessages, signal) {
+  const prompt = oaMessages.map((m) => m.role === "user" ? plainText(m.content) : `[${m.role}]\n${plainText(m.content)}`).join("\n\n").trim();
   let text = "";
-  if (cli === "opencode") text = (await runCli("opencode", ["run", "-m", model, prompt])).split("\n").filter((l) => !/^>\s/.test(l.trim())).join("\n").trim();
+  if (cli === "opencode") text = (await runCli("opencode", ["run", "-m", model, prompt], signal)).split("\n").filter((l) => !/^>\s/.test(l.trim())).join("\n").trim();
   else if (cli === "cline") { // model id carries "<provider>/<model>"; split on first "/"
     const j = model.indexOf("/"); const prov = j < 0 ? "cline" : model.slice(0, j); const mid = j < 0 ? model : model.slice(j + 1);
     // Fix: pass system via cline's native -s flag (was being flattened into user text); parse only run_result frame (was picking up streaming deltas)
-    const sys = (oaMessages || []).filter((m) => m.role === "system").map((m) => m.content || "").join("\n\n");
-    const userText = (oaMessages || []).filter((m) => m.role !== "system").map((m) => m.role === "user" ? (m.content || "") : `[${m.role}]\n${m.content || ""}`).join("\n\n").trim();
+    const sys = (oaMessages || []).filter((m) => m.role === "system").map((m) => plainText(m.content)).join("\n\n");
+    const userText = (oaMessages || []).filter((m) => m.role !== "system").map((m) => m.role === "user" ? plainText(m.content) : `[${m.role}]\n${plainText(m.content)}`).join("\n\n").trim();
     const args = ["-P", prov, "-m", mid, "--json"]; if (sys) args.push("-s", sys); args.push(userText);
-    const out = await runCli("cline", args);
+    const out = await runCli("cline", args, signal);
     for (const line of out.split("\n")) { try { const o = JSON.parse(line); if (o.type === "run_result" && typeof o.text === "string") text = o.text; } catch {} }
     text = text || out; }
-  else if (cli === "agy") { const out = await runCli("agy", ["--output-format", "json", "--dangerously-skip-permissions", "--model", model, "-p=" + prompt]);
+  else if (cli === "agy") { const out = await runCli("agy", ["--output-format", "json", "--dangerously-skip-permissions", "--model", model, "-p=" + prompt], signal);
     try { const o = JSON.parse(out); if (o.status === "ERROR") throw new Error(o.error || "agy error"); text = o.response || ""; } catch (e) { if (e.message.startsWith("agy")) throw e; text = out; } }
   else throw new Error(`${cli}: no headless mode`);
   return { message: { content: text }, finish_reason: "stop", usage: {} };
 }
 // fix #9: surface typos instead of silently routing wrong cli — non-"~" ids already caught by anthropicPassthrough above
-async function dispatch(rawModel, oaMessages, tools, max_tokens) {
+async function dispatch(rawModel, oaMessages, tools, max_tokens, signal) {
   let [cli, model] = splitId(rawModel);
   if (cli !== "kilo" && cli !== "opencode" && cli !== "cline" && cli !== "agy") throw new Error(`unknown model prefix "${cli}" in "${rawModel}" (expected kilo~, opencode~, cline~, or agy~)`);
-  if (cli === "kilo") return callKilo(model, oaMessages, tools, max_tokens);
-  return callShell(cli, model, oaMessages); // opencode/cline: tools ignored (not supported)
+  if (cli === "kilo") return callKilo(model, oaMessages, tools, max_tokens, signal);
+  return callShell(cli, model, oaMessages, signal); // opencode/cline: tools ignored (not supported)
 }
 
 // ---- model registry ------------------------------------------------------------
@@ -212,6 +250,20 @@ function streamAnthropic(res, model, blocks, finish, usage) {
   res.end();
 }
 
+// The answer arrives whole, so an OpenAI client that asked for a stream gets it in one chunk.
+function streamOpenAI(res, head, r) {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+  const chunk = (delta, finish_reason) => res.write(`data: ${JSON.stringify({ ...head, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+  const { tool_calls, content } = r.message;
+  chunk({ role: "assistant", content: content ?? null, ...(tool_calls ? { tool_calls: tool_calls.map((t, index) => ({ index, ...t })) } : {}) }, null);
+  chunk({}, r.finish_reason);
+  res.end("data: [DONE]\n\n");
+}
+
+// Claude Code may send the short model name or the dated one ("...-20261001").
+const HIJACK_TARGET = process.env.FLEET_HIJACK_TARGET || "claude-haiku-5-5";
+const isHijackTarget = (model) => String(model).replace(/-\d{8}$/, "") === HIJACK_TARGET.replace(/-\d{8}$/, "");
+
 // Binding to 127.0.0.1 does not keep web pages out: any site open in a browser on this machine can
 // send requests to localhost, and agy runs with permissions skipped. Browsers always give themselves
 // away on such a request, by Origin or Sec-Fetch-Site, by a foreign Host (DNS rebinding), or by a
@@ -238,6 +290,9 @@ function rejectReason({ method, headers }) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // When the client goes away, stop the work it was waiting for.
+  const gone = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) gone.abort(); });
   try {
     const rejected = rejectReason(req);
     if (rejected) return sendJson(res, 403, { type: "error", error: { type: "permission_error", message: rejected } });
@@ -265,11 +320,11 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/v1/messages") {   // Anthropic (Claude Code)
       const raw = await readRaw();
       const p = JSON.parse(raw || "{}");
-      if (process.env.FLEET_HIJACK_CLAUDE && p.model === (process.env.FLEET_HIJACK_TARGET || "claude-haiku-5-5")) { console.log(`[fleet-hijack] ${p.model} -> ${process.env.FLEET_HIJACK_CLAUDE}`); p.model = process.env.FLEET_HIJACK_CLAUDE; }
-      if (!String(p.model).includes("~")) return await anthropicPassthrough(res, raw, req.headers["anthropic-beta"]); // real Claude -> Anthropic (Pro)
+      if (process.env.FLEET_HIJACK_CLAUDE && isHijackTarget(p.model)) { console.log(`[fleet-hijack] ${p.model} -> ${process.env.FLEET_HIJACK_CLAUDE}`); p.model = process.env.FLEET_HIJACK_CLAUDE; }
+      if (!String(p.model).includes("~")) return await anthropicPassthrough(res, raw, req.headers["anthropic-beta"], gone.signal); // real Claude -> Anthropic (Pro)
       const oaMessages = toOpenAIMessages(p.system, p.messages);
       const tools = toOpenAITools(p.tools);
-      const r = await dispatch(p.model, oaMessages, tools, p.max_tokens);
+      const r = await dispatch(p.model, oaMessages, tools, p.max_tokens, gone.signal);
       const blocks = toAnthropicContent(r.message);
       const finish = stopMap(r.finish_reason);
       if (p.stream) return streamAnthropic(res, p.model, blocks, finish, r.usage);
@@ -277,12 +332,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/v1/chat/completions") {   // OpenAI (other clients)
       const p = await readBody();
-      const r = await dispatch(p.model, toOpenAIMessages(null, p.messages), toOpenAITools(p.tools && p.tools.map((t) => ({ name: t.function?.name, description: t.function?.description, input_schema: t.function?.parameters }))), p.max_tokens);
-      return sendJson(res, 200, { id: "cmpl-" + Date.now(), object: "chat.completion", created: Math.floor(Date.now() / 1000), model: p.model, choices: [{ index: 0, message: r.message, finish_reason: r.finish_reason }], usage: r.usage });
+      const r = await dispatch(p.model, p.messages || [], p.tools, p.max_tokens ?? p.max_completion_tokens, gone.signal);
+      const head = { id: "cmpl-" + Date.now(), created: Math.floor(Date.now() / 1000), model: p.model };
+      if (p.stream) return streamOpenAI(res, head, r);
+      return sendJson(res, 200, { ...head, object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", ...r.message }, finish_reason: r.finish_reason }], usage: r.usage });
     }
     if (url.pathname === "/" || url.pathname === "/health") return sendJson(res, 200, { ok: true, clis: ["kilo", "opencode", "cline", "agy"] });
     sendJson(res, 404, { error: { type: "not_found", message: "not found" } });
   } catch (e) {
+    if (gone.signal.aborted) return res.destroy();
     console.error("[fleet-proxy]", e.message || e);
     if (res.headersSent) return res.destroy(); // mid-stream: the client must see a cut, not a crash
     sendJson(res, e.status || 500, { type: "error", error: { type: "api_error", message: String(e.message || e) } });

@@ -4,7 +4,7 @@
 // the work forward (HANDOFF.md accumulates) down the model's handover chain until done or stuck.
 // Usage: node mission.mjs --brief <file> --role <deep|analysis|code|grind|cyber> --mission <name>
 //        [--cd <dir>] [--out-dir <dir>] [--max-steps <n>] [--timeout <dur>]
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, statSync, copyFileSync, renameSync, rmSync,
 } from "node:fs";
@@ -14,7 +14,8 @@ import { snapshotCritical } from './guard.mjs';
 import { modelExhausted, markModelExhausted, poolUp, quotaError } from './exhaust.mjs';
 import { withFileLock, writeJsonAtomic } from './lock.mjs';
 import { getDomains, rankForRole, taskFor, isEligible, isCyberModel, updateLedger, loadLedger } from './economy.mjs';
-import { CONFIG_DIR as DIR, ENGINE_DIR, relayPath, assertMissionName, assertDomain } from './paths.mjs';
+import { CONFIG_DIR as DIR, ENGINE_DIR, relayPath, cliInstalled, assertMissionName, assertDomain } from './paths.mjs';
+import { runRelay, onAbort, assertRunArgs } from './run.mjs';
 import { cliModel, modelArgs, writeArgs } from './invoke.mjs';
 
 
@@ -33,7 +34,7 @@ Usage:
   --cd <dir>        Working root passed to each relay (default: cwd). HANDOFF.md lives here.
   --out-dir <dir>   Where per-step dirs + MISSION_RESULT.json land (default: fresh tmp dir).
   --max-steps <n>   Max sequential dispatches (default: 8).
-  --timeout <dur>   Passed through to each relay (e.g. "20m").
+  --timeout <dur>   Limit per dispatch, e.g. 90s, 20m, 1h30m (default: 30m).
   -h, --help        Print this help, exit 0.
 
 Exit codes: 0 complete · 2 bad args · 3 none/stuck/incomplete · 42 HOLD (no model fits the task domain).
@@ -137,23 +138,29 @@ function outputContract(briefPath) {
     if (!b || typeof b !== "object" || Array.isArray(b)) return null;
     const schema = b.output_schema, format = String(b.output_format || "");
     if (!schema && !/^\W*(an? |one |single )?json\b/i.test(format)) return null;
+    // An array only when the brief clearly asks for one. A format line alone is loose wording
+    // ("JSON object with a list of..."), so then either shape will do.
+    const array = Array.isArray(schema) || schema?.type === "array" || (!schema?.type && Boolean(schema?.items))
+      || (!schema && /^\W*(an? )?json (array|list|lines)\b/i.test(format));
     return {
-      array: schema?.type ? schema.type === "array" : Boolean(schema?.items) || (!schema && /\b(array|list|lines)\b/i.test(format)),
+      array, either: !schema && !array,
       required: Array.isArray(schema?.required) ? schema.required : [],
       known: Object.keys(schema?.properties || {}),
     };
   } catch { return null; }
 }
 
-function meetsContract(value, { array, required, known }) {
+function meetsContract(value, { array, either, required, known }) {
   if (array) return Array.isArray(value);
+  if (either) return Boolean(value) && typeof value === "object";
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return required.every((k) => k in value) && (required.length > 0 || !known.length || known.some((k) => k in value));
 }
 
 // The last JSON value before the completion token that meets the contract, or undefined. CLIs wrap
 // answers in fences and log lines, so if the whole text is not JSON, look at each balanced block.
-// A block that does not parse is skipped whole: a piece of a broken answer is not the answer.
+// A block that does not parse is skipped whole, and one that never closes ends the search: a piece of a
+// broken answer is not the answer.
 function extractJson(message, contract) {
   const done = message.search(/(^|\n)\s*MISSION_COMPLETE\s*(\n|$)(?![\s\S]*\n\s*MISSION_COMPLETE\s*(\n|$))/);
   const whole = (done < 0 ? message : message.slice(0, done)).trim().replace(/^```\w*\n|\n```$/g, "");
@@ -164,7 +171,7 @@ function extractJson(message, contract) {
   let budget = 300_000_000; // characters to look at in all: unclosed braces make this scan quadratic
   for (let i = 0; i < text.length && budget > 0; i++) {
     if (text[i] !== "{" && text[i] !== "[") continue;
-    let depth = 0, inString = false;
+    let depth = 0, inString = false, closed = false;
     for (let j = i; j < text.length; j++, budget--) {
       const c = text[j];
       if (inString) {
@@ -178,9 +185,12 @@ function extractJson(message, contract) {
           if (meetsContract(v, contract)) found = v;
         } catch { /* not JSON */ }
         i = j;
+        closed = true;
         break;
       }
     }
+    const next = text.slice(i + 1, i + 200).trimStart();
+    if (!closed && (text[i] === "{" ? /^"/ : /^["{[]/).test(next)) return undefined;
   }
   return found;
 }
@@ -228,12 +238,14 @@ function synthesizeHandoff(cd, modelId, reason, result) {
     tail ? "Last output from the previous model:\n```\n" + cap(tail, 2000) + "\n```"
          : "Resume the original task.",
   ].join("\n\n");
-  // Keep what an earlier model or the user wrote: this step added nothing to it. One engine note is
-  // enough, so replace the last one.
-  const NOTE = "\n\n---\n\n# HANDOFF (engine-synthesized)";
-  const earlier = readText(join(cd, "HANDOFF.md")).split(NOTE)[0].trim();
-  const real = earlier && !earlier.startsWith("# HANDOFF (engine-synthesized)");
-  writeFileSync(join(cd, "HANDOFF.md"), (real ? `${earlier}\n\n---\n\n` : "") + md + "\n");
+  // Everything outside the engine's own note is somebody's work: an earlier model's, or the user's.
+  // Keep all of it and replace only the note.
+  const start = "# HANDOFF (engine-synthesized)", end = "<!-- end of engine note -->";
+  let kept = readText(join(cd, "HANDOFF.md"));
+  const from = kept.indexOf(start), to = kept.indexOf(end);
+  if (from !== -1 && to > from) kept = kept.slice(0, from) + kept.slice(to + end.length);
+  kept = kept.replace(/^(\s*---\s*)+|(\s*---\s*)+$/g, "").trim();
+  writeFileSync(join(cd, "HANDOFF.md"), (kept ? `${kept}\n\n---\n\n` : "") + md + `\n\n${end}\n`);
 }
 
 function writeResult(outDir, obj) {
@@ -249,7 +261,7 @@ const isBanned = (m) => m.cli === "claude" || /^claude\//.test(m.id);
 
 function usable(model, sel) {
   if (!model || isBanned(model) || sel.skip?.has(model.id)) return false;
-  if (!relayPath(model.cli)) return false; // checked before spend, so no quota goes to a CLI that cannot run
+  if (!relayPath(model.cli) || !(sel.installed ?? cliInstalled)(model.cli)) return false; // checked before spend, so no quota goes to a CLI that cannot run
   if (sel.role === "cyber" && !isCyberModel(model)) return false;
   return poolUp(sel.poolStatus, model.quota_pool)
     && isEligible(model, sel.ledger, sel.modelsData, taskFor(sel.role, sel.task), { poolStatus: sel.poolStatus });
@@ -309,13 +321,7 @@ async function dispatch(model, attemptBrief, cd, stepDir, timeout) {
   // Bring it to agy-level full shell for mission ops parity.
   if (model.cli === "codex") args.push("--sandbox", "danger-full-access", "--network-access");
 
-  await new Promise((resolve) => {
-    try {
-      const child = spawn("node", args, { stdio: "inherit" });
-      child.on("exit", resolve);
-      child.on("error", (e) => { console.warn("WARN relay spawn error:", e.message); resolve(); });
-    } catch (e) { console.warn("WARN relay spawn threw:", e.message); resolve(); }
-  });
+  await runRelay(args);
 
   const resultPath = join(stepDir, "result.json");
   if (!existsSync(resultPath)) return { status: "no_result" };
@@ -418,7 +424,8 @@ async function main() {
   const cd = a.cd || process.cwd();
   const outDir = a["out-dir"] || mkdtempSync(join(tmpdir(), "mission-"));
   const maxSteps = Number.parseInt(a["max-steps"], 10) > 0 ? Number.parseInt(a["max-steps"], 10) : 8;
-  const timeout = a.timeout;
+  const timeout = a.timeout ?? "30m"; // opencode and kilo have no limit of their own
+  try { assertRunArgs({ timeout, cd }, (d) => existsSync(d) && statSync(d).isDirectory()); } catch (e) { console.error(`ERROR ${e.message}`); process.exit(2); }
   mkdirSync(outDir, { recursive: true });
 
   try { execFileSync("node", [join(ENGINE_DIR, "route.mjs"), "--json"], { stdio: "inherit", env: { ...process.env, CONFIG_DIR: DIR } }); }
@@ -465,6 +472,12 @@ async function main() {
   let lastHandoff = null;
   const productive = new Set(); // clean handoffs, least recent first
 
+  let guard = null;
+  onAbort((sig) => {
+    guard?.restore();
+    writeResult(outDir, { mission, status: "aborted", signal: sig, steps, lastHandoff });
+  });
+
   for (let k = 1; k <= maxSteps; k++) {
     ledger = loadLedger(mission);
     visited.add(current.id);
@@ -483,7 +496,7 @@ async function main() {
     if (ineligible) {
       result = { status: "ineligible", finalMessage: "" };
     } else {
-      const guard = snapshotCritical(DIR);
+      guard = snapshotCritical(DIR);
       try { result = await dispatch(current, attemptBrief, cd, stepDir, timeout); }
       finally { guard.restore(); }
       recordUsage(current, mission, result);
@@ -627,7 +640,7 @@ function selfTest() {
   ];
   const modelsData = { models, quotas: {} };
   const poolStatus = { pools: { P_UP: { status: "UP" }, P_DOWN: { status: "DOWN" } } };
-  const sel = (role, extra = {}) => ({ role, modelsData, poolStatus, task: { domain: "both" }, ledger: { dispatches: {}, chokes: [] }, ...extra });
+  const sel = (role, extra = {}) => ({ role, modelsData, poolStatus, installed: () => true, task: { domain: "both" }, ledger: { dispatches: {}, chokes: [] }, ...extra });
   assert(select(sel("deep")).id === "d1", "select skips down pool for lower-intel up");
   assert(select(sel("grind")).id === "d1", "select falls back cross-role to best up by intel");
   assert(nextModel("d2", sel("deep", { ledger: { dispatches: {}, chokes: ["d1"] } })).id === "c1", "nextModel walks past down");
@@ -642,6 +655,8 @@ function selfTest() {
   assert(got("[]", arr) === "[]", "extractJson accepts an empty array");
   assert(got('ok {"findings":[{"id":1},{"id":2},],}', obj([], ["findings"])) === undefined, "extractJson takes no piece of a broken answer");
   assert(got(JSON.stringify({ a: "x".repeat(2_000_000) }), obj(["a"])).length > 2_000_000, "extractJson takes a large answer");
+  assert(got('{"title":"SQLi","evidence":{"url":"/x"}', obj([])) === undefined, "extractJson takes no piece of an unclosed answer");
+  assert(got('[["a"],["b"]', arr) === undefined, "extractJson takes no piece of an unclosed array");
   assert(got("{\n".repeat(300) + '{"a":1}', obj(["a"])) === '{"a":1}', "extractJson gets past stray braces");
   assert(got("{\n".repeat(200_000), obj([])) === undefined, "extractJson survives unclosed braces");
 

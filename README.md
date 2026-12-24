@@ -204,6 +204,7 @@ Flags and details are in [docs/FILE_REFERENCE.md](docs/FILE_REFERENCE.md).
 | [engine/consensus.mjs](engine/consensus.mjs) | Sends one brief to several lanes at once. |
 | [engine/live-tier.mjs](engine/live-tier.mjs) | Lists and probes models, rebuilds the roster. |
 | [engine/invoke.mjs](engine/invoke.mjs) | Turns a roster model into the arguments its CLI accepts. |
+| [engine/run.mjs](engine/run.mjs) | Starts the relays and stops them when the engine is stopped. |
 | [engine/exhaust.mjs](engine/exhaust.mjs) | Decides what is a quota error and how long it lasts. |
 | [engine/guard.mjs](engine/guard.mjs) | Restores `models.json` and `config.json` if a dispatch changed them. |
 | [engine/lock.mjs](engine/lock.mjs) | File lock and atomic JSON writes. |
@@ -224,7 +225,7 @@ Tests: `node --test engine/*.test.mjs engine/relays/*/*.test.mjs claude-fleet/*.
 ```
 node engine/economy.mjs pick   --role deep --mission demo
 node engine/economy.mjs spend  --role code --mission demo
-node engine/economy.mjs choke  --model agy/claude-sonnet-4-6 --mission demo --why 429 --pool
+node engine/economy.mjs choke  --model agy/gemini-4-hydrogen-high --mission demo --why 429 --pool
 node engine/economy.mjs status --mission demo
 node engine/consensus.mjs --brief brief.txt --lanes patch,tests,fast --mission demo
 ```

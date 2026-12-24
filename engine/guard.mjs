@@ -31,8 +31,11 @@ export function snapshotCritical(dir) {
             (now !== null && before !== null && now !== before) ||
             (now === null && before !== null);
           if (changed && !(name === "models.json" && now !== null && engineWrote(dir, now))) {
+            // It may have been the user's own edit, so keep it.
+            const aside = `${path}.rejected-${Date.now()}`;
+            if (now !== null) writeFileSync(aside, now);
             writeFileSync(path, before);
-            console.error("GUARD: restored " + name + " (dispatch mutated a critical file)");
+            console.error(`GUARD: restored ${name}, it changed during a dispatch.${now !== null ? ` The changed version is in ${aside}` : ""}`);
           }
         } catch { /* never throw into the caller */ }
       }

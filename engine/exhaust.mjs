@@ -5,9 +5,13 @@
 // 429 would remove a model from the fleet for good.
 export const DEFAULT_EXHAUST_MS = 6 * 3600 * 1000;
 
-const PROVIDER_QUOTA_RE = /resource.?exhausted|exceeded your current quota|insufficient_quota|RateLimitError|quota[^\n]{0,20}exceeded|payment method is required|add (a )?payment method|free-models-per-day|\b429\b[^\n]{0,40}(quota|too many requests)/i;
+const PROVIDER_QUOTA_RE = /resource_exhausted|resource has been exhausted|exceeded your current quota|insufficient_quota|RateLimitError|quota[^\n]{0,20}exceeded|payment method is required|add (a )?payment method|free-models-per-day|\b429\b[^\n]{0,40}(quota|too many requests)/i;
 const QUOTA_RE = /resource.?exhausted|exceeded your current quota|insufficient_quota|quota.*exceeded|\b429\b|too many requests|rate.?limit|payment method is required|add (a )?payment method|no longer free|requires? (a )?paid|free-models-per-day/i;
 
+// An answer that is itself an error message, as opposed to a report that mentions one.
+const ERROR_ANSWER_RE = /^\W*(\w*error\b|429\b|resource_exhausted|rate.?limit|quota|you('ve| have)? exceeded|too many requests)/i;
+
+const MAX_WAIT_MS = 7 * 86400 * 1000;
 const duration = (d, h, m, s) => (Number(d || 0) * 86400 + Number(h || 0) * 3600 + Number(m || 0) * 60 + Number(s || 0)) * 1000;
 
 export function parseResetMs(text) {
@@ -19,10 +23,10 @@ export function parseResetMs(text) {
 
   // 2. `Resets in 68h54m32s`, `try again in 7m12.5s`, `retry after 45s`. The words are required:
   // a bare "5s" in a log is far more often a timeout or a latency than a quota reset.
-  const re = /(?:resets?|try again|retry|wait)(?:[ -](?:in|after))?:?\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?(?!s))?\s*(?:(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?)?\b/gi;
+  const re = /(?:resets?|try again|retry|wait)(?:[ -](?:in|after))?:?\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:(?:ou)?rs?)?)?\s*(?:(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?(?!s))?\s*(?:(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?)?\b/gi;
   // The longest one counts: "wait 5s and retry, your quota resets in 20h" is a 20 hour limit.
   const waits = [...text.matchAll(re)].map((m) => duration(m[1], m[2], m[3], m[4])).filter((ms) => ms > 0);
-  if (waits.length) return Math.ceil(Math.max(...waits));
+  if (waits.length) return Math.ceil(Math.min(MAX_WAIT_MS, Math.max(...waits)));
 
   // 3. HTTP header, plain seconds: `Retry-After: 30`
   const mHeader = text.match(/retry-after["']?\s*[:=]\s*["']?(\d+)\b/i);
@@ -57,6 +61,8 @@ function errorEvents(events) {
 export function quotaError(result, { failed, productive = false } = {}) {
   if (!result) return null;
   const finalMessage = asText(result.finalMessage);
+  // Exit 0 with a real answer: whatever went wrong on the way was recovered from.
+  if (!failed && finalMessage.trim() && !(finalMessage.length < 600 && ERROR_ANSWER_RE.test(finalMessage))) return null;
   const own = [asText(result.error), asText(result.stderrTail), errorEvents(result._events)].join('\n');
   // Some CLIs print the quota error as their answer, some at the end of a long log. A long answer
   // from a run that worked is a report, so it is not searched.

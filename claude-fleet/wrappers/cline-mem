@@ -25,7 +25,12 @@ SYS=$(fleet_system_text)
 printf '%s' "$PROMPT" > "$TMP/prompt.txt"
 
 # cline emits JSONL streaming events; extract the final answer text
-RAW=$(cline -P "$PROVIDER" -m "$MODEL" --json -s "$SYS" "$PROMPT" 2>"$TMP/err" || true)
+RAW=$(cline -P "$PROVIDER" -m "$MODEL" --json -s "$SYS" "$PROMPT" 2>"$TMP/err") && RC=0 || RC=$?
+if [ "$RC" -ne 0 ]; then
+  echo "cline-mem: cline failed (exit $RC)" >&2
+  tail -n 20 "$TMP/err" >&2
+  exit "$RC"
+fi
 RESP=$(printf '%s\n' "$RAW" | python3 -I -c "
 import json, sys
 out=''

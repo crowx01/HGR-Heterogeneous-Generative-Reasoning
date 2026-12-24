@@ -19,16 +19,21 @@ $PROMPT"
 printf '%s' "$COMPOSED" > "$TMP/prompt.txt"
 
 # agy has no --system flag; we prepend to the prompt. --dangerously-skip-permissions keeps it non-interactive.
-agy --output-format json --dangerously-skip-permissions --model "$MODEL" "-p=$COMPOSED" > "$TMP/raw.json" 2>"$TMP/err" || true
+agy --output-format json --dangerously-skip-permissions --model "$MODEL" "-p=$COMPOSED" > "$TMP/raw.json" 2>"$TMP/err" && RC=0 || RC=$?
+if [ "$RC" -ne 0 ]; then
+  echo "agy-mem: agy failed (exit $RC)" >&2
+  tail -n 20 "$TMP/err" >&2
+  exit "$RC"
+fi
 RESP=$(python3 -I -c "
 import json,sys,pathlib
 raw=pathlib.Path('$TMP/raw.json').read_text().strip()
 try:
   d=json.loads(raw)
   if d.get('status')=='SUCCESS': print(d.get('response',''), end='')
-  else: print('ERR:', d.get('error') or d.get('status'), end='')
-except Exception as e:
-  print('PARSE-ERR:', e, '|RAW:', raw[:400], end='')
+  else: sys.exit('agy-mem: ' + str(d.get('error') or d.get('status')))
+except ValueError as e:
+  sys.exit(f'agy-mem: unreadable answer ({e}): {raw[:400]}')
 ")
 printf '%s' "$RESP" > "$TMP/response.txt"
 

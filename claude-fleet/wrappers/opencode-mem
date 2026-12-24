@@ -19,7 +19,12 @@ $PROMPT"
 printf '%s' "$COMPOSED" > "$TMP/prompt.txt"
 
 # opencode flattens stdin/arg as the prompt; strip its "> " status lines
-RAW=$(opencode run -m "$MODEL" "$COMPOSED" 2>"$TMP/err" || true)
+RAW=$(opencode run -m "$MODEL" "$COMPOSED" 2>"$TMP/err") && RC=0 || RC=$?
+if [ "$RC" -ne 0 ]; then
+  echo "opencode-mem: opencode failed (exit $RC)" >&2
+  tail -n 20 "$TMP/err" >&2
+  exit "$RC"
+fi
 # Strip opencode status lines ("> build · <model>") WITHOUT touching real markdown blockquotes
 RESP=$(printf '%s\n' "$RAW" | sed -E '/^> [a-zA-Z_][a-zA-Z0-9_-]* · /d; s/\x1b\[[0-9;]*m//g')
 printf '%s' "$RESP" > "$TMP/response.txt"

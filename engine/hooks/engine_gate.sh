@@ -23,9 +23,9 @@ deny() {
 
 # Text for (a) and (b): quotes come off the file names that matter, every other quoted string and
 # stderr redirects go away, so their contents cannot look like shell syntax.
-plain="$(printf '%s' "$cmd" | sed -E \
+plain="$(printf '%s' "$cmd" | sed -Ez \
   -e "s/([\"'])([^\"'[:space:]]*(models\.json|pool_status\.json|economy\.m?js))\1/\2/g" \
-  -e "s/'[^']*'/Q/g" -e 's/"[^"]*"/Q/g' \
+  -e "s/'[^']*'|\"[^\"]*\"/Q/g" \
   -e 's/[0-9]+>+[[:space:]]*(&[0-9-]+|\/dev\/null)//g')"
 hit() { printf '%s' "$plain" | grep -Eq "$1"; }
 
@@ -42,7 +42,8 @@ START='(^|[|;&(][[:space:]]*|[[:space:]])'
 if hit "${START}sed[[:space:]]([^|;&]*[[:space:]])?(-[nErsuz]*i[A-Za-z0-9._~]*|--in-place[^[:space:]]*)[[:space:]]([^|;&]*[[:space:]])?$F" \
    || hit "${START}sed[[:space:]][^|;&]*$F[^|;&]*(-i|--in-place)" \
    || hit "${START}perl[[:space:]]([^|;&]*[[:space:]])?-[a-z]*i[^|;&]*[[:space:]]$F" \
-   || hit "${START}(rm|mv|truncate|tee|sponge|dd)[[:space:]]([^|;&<]*[[:space:]=])?$F" \
+   || hit "${START}(rm|mv|truncate|tee|sponge)[[:space:]]([^|;&<]*[[:space:]])?$F" \
+   || hit "${START}dd[[:space:]][^|;&]*of=$F" \
    || hit "${START}(cp|install|ln)[[:space:]][^|;&]*[[:space:]]([^[:space:]|;&<>]*/)?(models|pool_status)\.json[[:space:]]*(\$|[|;&)#])"; then
   deny '"BLOCKED: hand-editing the live roster (models.json / pool_status.json) via a shell write is an engine bypass. The roster is rebuilt by the engine (live-tier.mjs), not hand-edited. Reads are fine; if a write is truly needed, ask the user first."'
 fi

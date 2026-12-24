@@ -74,7 +74,7 @@
  */
 
 import {spawn, execSync, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync, rmSync } from "node:fs";
 import {join, resolve, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
@@ -453,6 +453,8 @@ function prepareRunDir(opts, brief) {
     briefPath: join(outDir, "brief.txt"),
     resultPath: join(outDir, "result.json"),
   };
+  // A reused --out-dir must not pass off an earlier run's report as this one's.
+  for (const path of [run.finalPath, run.resultPath]) rmSync(path, { force: true });
   writeFileSync(run.briefPath, brief, "utf8");
   writeFileSync(run.eventsPath, "", "utf8");
   return run;
@@ -557,6 +559,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
   const textParts = new Map(); // part.id -> latest text
   const textOrder = []; // part.ids in first-seen order
   const stderrTail = [];
+  let errorEvent = null; // the CLI can report an error in its stream and still exit 0
 
   const scan = makeEventScanner((event) => {
     // Session id: real events carry `sessionID` (camelCase); plugin notify objects
@@ -571,6 +574,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
       if (!textParts.has(id)) textOrder.push(id);
       textParts.set(id, event.part.text ?? "");
     }
+    if (event.type === "error") errorEvent = JSON.stringify(event.error ?? event.message ?? event).slice(0, 2000);
     if (event.type === "step_finish" && event.part && typeof event.part.cost === "number") {
       totalCost += event.part.cost;
       sawCost = true;
@@ -700,7 +704,8 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
     const finalMessage = assembleFinal();
     // A timed-out run is never a success even if opencode handles SIGTERM by exiting 0 -
     // orchestrators key off status and the relay exit code.
-    const succeeded = code === 0 && !watchdogFired;
+    const onlyError = errorEvent !== null && !finalMessage;
+    const succeeded = code === 0 && !watchdogFired && !onlyError;
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     const result = writeResult({
       status: succeeded ? "completed" : watchdogFired ? "timeout" : "failed",
@@ -712,7 +717,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
       cost: sawCost ? Number(totalCost.toFixed(6)) : null,
       tokens: sawTokens ? totalTokens : null,
       ...(succeeded ? {} : { stderrTail: stderrTail.slice(-20) }),
-      ...(watchdogFired ? { error: `opencode did not finish within --timeout ${opts.timeout}; killed by the relay watchdog` } : {}),
+      ...(watchdogFired ? { error: `opencode did not finish within --timeout ${opts.timeout}; killed by the relay watchdog` } : onlyError ? { error: errorEvent } : {}),
     });
     // Best-effort ledger spend, once per successful dispatch, after result.json is written.
     if (succeeded && opts.mission && opts.model && sawTokens) {

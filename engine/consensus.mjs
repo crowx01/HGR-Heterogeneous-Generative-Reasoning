@@ -1,5 +1,5 @@
-import { spawn, execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { inferPool, inferRole } from './infer.mjs';
@@ -7,7 +7,8 @@ import { snapshotCritical } from './guard.mjs';
 import { markModelExhausted, modelExhausted, poolUp, quotaError } from './exhaust.mjs';
 import { withFileLock, writeJsonAtomic } from './lock.mjs';
 import { getDomains, domainMatches, loadLedger, rankForRole } from './economy.mjs';
-import { CONFIG_DIR as DSK, ENGINE_DIR, SKILLS_DIR, relayPath, assertMissionName, assertDomain } from './paths.mjs';
+import { CONFIG_DIR as DSK, ENGINE_DIR, SKILLS_DIR, relayPath, cliInstalled, assertMissionName, assertDomain } from './paths.mjs';
+import { runRelay, onAbort, assertRunArgs } from './run.mjs';
 import { cliModel, modelArgs, readOnlyArgs, writeArgs, rosterModelFor } from './invoke.mjs';
 
 const HELP_TEXT = `
@@ -22,7 +23,7 @@ const HELP_TEXT = `
 #   --lanes <csv>    REQUIRED. Comma-separated lane names (e.g. "patch,tests,fast"). Error if <1 lane.
 #   --cd <dir>       working root passed to each relay (default: process.cwd()).
 #   --out-dir <dir>  where to write consensus.json + per-lane subdirs (default: fresh dir under os.tmpdir()).
-#   --timeout <dur>  passed through to each relay as --timeout (optional; e.g. "20m").
+#   --timeout <dur>  limit per lane, e.g. 90s, 20m, 1h30m (default: 30m).
 #   --mission <name> ledger to charge the dispatches to. Without it nothing is metered.
 #   --domain <d>     drop lanes whose model does not fit this domain (default: both).
 #   --full-access    let writing lanes run commands unattended (agy, aider), as mission.mjs does.
@@ -94,7 +95,7 @@ function parseArgs(a) {
     fullAccess: Boolean(a.fullAccess),
     cd: a.cd || process.cwd(),
     outDir: a["out-dir"] || mkdtempSync(join(tmpdir(), "consensus-")),
-    timeout: a.timeout,
+    timeout: a.timeout ?? "30m", // opencode and kilo have no limit of their own
     mission: a.mission,
     domain: a.domain || 'both',
   };
@@ -105,6 +106,7 @@ function parseArgs(a) {
 
   if (parsed.mission) assertMissionName(parsed.mission);
   assertDomain(parsed.domain);
+  assertRunArgs(parsed, (d) => existsSync(d) && statSync(d).isDirectory());
 
   return parsed;
 }
@@ -176,9 +178,9 @@ async function main() {
       const pool = cur ? cur.quota_pool : inferPool(lane.implementer, lane.model);
       const role = cur ? cur.role : inferRole(lane.lane);
       const exhausted = cur ? modelExhausted(ps, cur.id) : false;
-      if (pool && poolUp(ps, pool) && !exhausted && cur?.liveness !== "dead") continue;
+      if (pool && poolUp(ps, pool) && cliInstalled(lane.implementer) && !exhausted && cur?.liveness !== "dead") continue;
       const sub = rankForRole(role, ledger, modelsData, { domain: taskDomain }, { poolStatus: ps, skip: taken })
-        .find((m) => m.cli !== "claude" && relayPath(m.cli));
+        .find((m) => m.cli !== "claude" && relayPath(m.cli) && cliInstalled(m.cli));
       if (!sub) { console.warn(`ROUTE-NONE lane=${lane.lane} role=${role}: no usable substitute`); lane.status = "no_usable_model"; continue; }
       console.log(`ROUTE-SWAP lane=${lane.lane} pool=${pool || "?"} status=${pool ? ps.pools?.[pool]?.status : "unknown"}${cur ? "" : " (inferred)"} exhausted=${exhausted} -> ${sub.id} (role ${sub.role})`);
       taken.add(sub.id);
@@ -191,6 +193,7 @@ async function main() {
 
   // Before any child starts, so nothing it does can end up in the snapshot.
   const guard = snapshotCritical(DSK);
+  onAbort(() => guard.restore());
 
   const lanePromises = lanes.map(async (lane) => {
     if (lane.status) return lane;
@@ -223,11 +226,7 @@ async function main() {
       } catch (e) { return { ...lane, status: "ledger_error", metered: false, error: e.message }; }
     }
 
-    await new Promise((done) => {
-      const child = spawn("node", relayArgs, { stdio: "inherit" });
-      child.on("exit", done);
-      child.on("error", (e) => { console.warn(`WARN relay spawn error for ${lane.lane}:`, e.message); done(); });
-    });
+    await runRelay(relayArgs);
 
     const resultPath = join(laneOutDir, "result.json");
     if (!existsSync(resultPath)) {

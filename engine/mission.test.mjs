@@ -51,7 +51,7 @@ function world({ models, quotas = {}, lanes = {}, pools, script = {}, brief = 'd
   w.brief = join(root, 'brief');
   writeFileSync(w.brief, typeof brief === 'string' ? brief : JSON.stringify(brief));
   mkdirSync(join(root, 'bin'));
-  for (const cli of ['opencode', 'kilo', 'cline', 'agy']) writeFileSync(join(root, 'bin', cli), '#!/bin/sh\necho up\n', { mode: 0o755 });
+  for (const cli of ['opencode', 'kilo', 'cline', 'aider', 'agy']) writeFileSync(join(root, 'bin', cli), '#!/bin/sh\necho up\n', { mode: 0o755 });
   w.env = { PATH: `${join(root, 'bin')}:${dirname(process.execPath)}`, HOME: root, CONFIG_DIR: w.cfg, SKILLS_DIR: join(root, 'skills'), RELAY_LOG: w.log, RELAY_SCRIPT: JSON.stringify(script) };
   w.json = (name) => JSON.parse(readFileSync(join(w.cfg, name), 'utf8'));
   w.calls = () => (existsSync(w.log) ? readFileSync(w.log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -98,6 +98,9 @@ test('quota marks: real errors only, and they always expire', () => {
   assert.equal(quotaError(scan, { failed: true }), null);
   assert.ok(quotaError({ _events: '{"type":"error","message":"429 quota exceeded"}' }, { failed: true }));
   assert.ok(quotaError({ finalMessage: 'RESOURCE_EXHAUSTED' }, { failed: false }));
+  for (const finalMessage of ['Finding: POST /login answers 429 Too Many Requests after 5 tries.', 'The upload can be resource exhausted by a 2GB zip.', 'x'.repeat(5000)]) {
+    assert.equal(quotaError({ finalMessage, _events: '{"type":"error","message":"429 Too Many Requests, retrying"}' }, { failed: false }), null, finalMessage.slice(0, 40));
+  }
 
   const ps = markModelExhausted({}, 'a', 'quota exceeded');
   assert.ok(Date.parse(ps.exhausted_models.a.reset) > Date.now());
@@ -292,12 +295,12 @@ test('engine_gate: blocks roster writes and hand steering, lets reads through', 
   for (const c of [
     'sed -i s/a/b/ models.json', 'sed -i.bak s/a/b/ engine/models.json', 'sed -E -i s/a/b/ models.json', 'sed --in-place=.b s/a/b/ models.json',
     'sed s/a/b/ models.json -i', 'perl -pi -e s/a/b/ models.json', 'rm models.json', 'mv x.json models.json', 'cp x.json engine/models.json', 'jq . x | tee pool_status.json',
-    'jq . x | sponge models.json', 'jq . x > models.json', 'echo {} >| "models.json"', 'node engine/economy.mjs choke --model x', 'node economy.mjs \\\n choke --model x', 'cp /tmp/n.json models.json 2>/dev/null', "sed -i 's/a|b/c/' models.json", 'install -m644 /tmp/n models.json', 'ln -sf /tmp/n "models.json"',
+    'jq . x | sponge models.json', 'jq . x > models.json', 'echo {} >| "models.json"', 'node engine/economy.mjs choke --model x', 'node economy.mjs \\\n choke --model x', 'cp /tmp/n.json models.json 2>/dev/null', "sed -i 's/a|b/c/' models.json", 'echo "don\'t"; cp /tmp/n.json models.json; echo "it\'s done"', 'dd if=/tmp/b of=models.json', 'install -m644 /tmp/n models.json', 'ln -sf /tmp/n "models.json"',
     `node -e "require('fs').writeFileSync('models.json','')"`,
   ]) assert.equal(decide(c), true, `should block: ${c}`);
   for (const c of [
     'cat models.json', 'jq . models.json | head', 'sed -n 1,5p models.json', "sed -e 's/foo -id/x/' models.json", 'cp engine/models.json /tmp/backup.json',
-    'sed -i s/a/b/ README.md && jq . models.json', 'git commit -m "economy: explain choke"', 'node engine/route.mjs --json && mkdir -p ~/.config/delegate-skills', 'node economy.mjs pick --role deep',
+    'sed -i s/a/b/ README.md && jq . models.json', 'git commit -m "economy: explain choke"', 'node engine/route.mjs --json && mkdir -p ~/.config/delegate-skills', 'node economy.mjs pick --role deep', 'dd if=models.json of=/tmp/b', 'git commit -m "gate\n\nblocks rm models.json now"',
     'cat models.json > models.json.bak', 'rm models.json.bak', 'tee /tmp/copy < models.json', 'grep "economy.mjs choke" README.md',
   ]) assert.equal(decide(c), false, `should allow: ${c}`);
 });
@@ -447,4 +450,61 @@ test('consensus: a quota message is not an answer, and one bad relay does not si
   assert.equal(w.run('consensus.mjs', '--brief', w.brief, '--lanes', 's,u,n', '--mission', 'm', '--cd', w.cd, '--out-dir', out).status, 0);
   assert.deepEqual(JSON.parse(readFileSync(join(out, 'consensus.json'), 'utf8')).lanes.map((l) => l.status), ['quota', 'completed', 'bad_result']);
   assert.ok(w.json('pool_status.json').exhausted_models['agy/spent']);
+});
+
+for (const file of ['mission.mjs', 'consensus.mjs']) {
+  test(`${file}: a kill stops the relay and restores the roster`, async () => {
+    const w = world({ models: [row('agy/up', A)], lanes: { a: { implementer: 'agy', model: 'up' } } });
+    const alive = join(w.root, 'alive');
+    writeFileSync(join(w.root, 'skills', 'agy-delegate', 'scripts', 'relay.mjs'), `import fs from 'node:fs';
+      fs.writeFileSync(process.env.CONFIG_DIR + '/models.json', '{"models":[]}'); setInterval(() => fs.writeFileSync(${JSON.stringify(alive)}, String(process.pid)), 20);`);
+    const args = { 'mission.mjs': ['--role', 'deep'], 'consensus.mjs': ['--lanes', 'a'] }[file];
+    const child = spawn(process.execPath, [join(ENGINE, file), '--brief', w.brief, '--mission', 'm', '--cd', w.cd, '--out-dir', w.out, ...args], { env: w.env, stdio: 'ignore' });
+    const exit = new Promise((r) => child.on('exit', (code) => r(code)));
+    while (!existsSync(alive) || !readFileSync(alive, 'utf8')) await new Promise((r) => setTimeout(r, 30));
+    const pid = Number(readFileSync(alive, 'utf8'));
+    child.kill('SIGTERM');
+    assert.equal(await exit, 143);
+    assert.throws(() => process.kill(pid, 0), 'the relay is gone');
+    assert.equal(w.json('models.json').models.length, 1);
+    assert.ok(readdirSync(w.cfg).some((f) => f.startsWith('models.json.rejected-')), 'the changed file is kept');
+    if (file === 'mission.mjs') assert.equal(JSON.parse(readFileSync(join(w.out, 'MISSION_RESULT.json'), 'utf8')).status, 'aborted');
+  });
+}
+
+test('mission: a bad --timeout or --cd stops before anything is spent', () => {
+  const w = world({ models: [row('aider/a', A)] });
+  assert.equal(w.mission('--role', 'deep', '--timeout', '20min').status, 2);
+  assert.equal(w.mission('--role', 'deep', '--cd', join(w.root, 'nope')).status, 2);
+  assert.deepEqual([w.calls().length, existsSync(join(w.cfg, 'ledger.m.json'))], [0, false]);
+});
+
+test('mission: a CLI that is not installed is never picked', () => {
+  const w = world({ models: [row('aider/a', { ...A, intelligence: 95 }), row('agy/b', B)], script: { b: [DONE] } });
+  rmSync(join(w.root, 'bin', 'aider'));
+  const m = w.mission('--role', 'deep');
+  assert.deepEqual(m.result.steps.map((s) => s.model), ['agy/b']);
+});
+
+test('mission: JSON contracts as people write them', () => {
+  const cases = [
+    [{ output_format: 'JSON object with a list of findings' }, '{"findings":[{"id":1}]}', true],
+    [{ output_format: 'JSON array of hosts' }, '["a","b"]', true],
+    [{ output_schema: [{ id: 'string' }] }, '[{"id":"1"}]', true],
+    [{ output_schema: { type: 'array' } }, '{"id":1}', false],
+    [{ output_format: 'markdown, not JSON' }, '# report', true],
+  ];
+  for (const [brief, answer, ok] of cases) {
+    const w = world({ brief, models: [row('aider/a', A)], script: { a: [{ finalMessage: `${answer}\nMISSION_COMPLETE` }] } });
+    assert.equal(w.mission('--role', 'deep').status === 0, ok, JSON.stringify(brief));
+  }
+});
+
+test('mission: findings appended to a handoff survive the next crash', () => {
+  const crash = [{ status: 'failed', exitCode: 1 }];
+  const w = world({ models: ['a', 'b', 'c', 'd'].map((n, i) => row(`aider/${n}`, { ...A, intelligence: 90 - i })), script: { a: crash, c: crash, d: [DONE] } });
+  const relay = join(w.root, 'skills', 'aider-delegate', 'scripts', 'relay.mjs');
+  writeFileSync(relay, STUB.replace("if (r.handoff)", "if (model === 'b') fs.appendFileSync(get('--cd') + '/HANDOFF.md', '\\nADMIN SQLI CONFIRMED'); if (r.handoff)"));
+  w.mission('--role', 'deep');
+  assert.deepEqual(w.calls().map((c) => c.brief.includes('ADMIN SQLI CONFIRMED')), [false, false, true, true]);
 });

@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { inferPool, inferRole } from './infer.mjs';
 import { modelExhausted, poolUp } from './exhaust.mjs';
 import { getDomains, domainMatches, rankForRole } from './economy.mjs';
-import { CONFIG_DIR as DIR, ENGINE_DIR, assertDomain } from './paths.mjs';
+import { CONFIG_DIR as DIR, ENGINE_DIR, assertDomain, cliInstalled } from './paths.mjs';
 import { rosterModelFor } from './invoke.mjs';
 
 const REFRESH_THRESHOLD = 6 * 3600 * 1000; // 6h: full PONG re-tier only when the last re-tier is older than this
@@ -61,7 +61,7 @@ function main() {
   const empty = { dispatches: {}, chokes: [] };
   const bestByRole = {};
   for (const role of ['deep', 'analysis', 'code', 'grind', 'cyber']) {
-    const ranked = rankForRole(role, empty, modelsData, { domain: taskDomain }, { poolStatus });
+    const ranked = rankForRole(role, empty, modelsData, { domain: taskDomain }, { poolStatus }).filter((m) => cliInstalled(m.cli));
     bestByRole[role] = (role === 'cyber' ? ranked[0] : ranked.find((m) => m.role === role)) || null;
   }
 
@@ -82,7 +82,7 @@ function main() {
     const role = cur ? cur.role : inferRole(args.lane);
     const isExhausted = cur ? modelExhausted(poolStatus, cur.id) : modelExhausted(poolStatus, `${lc.implementer}/${lc.model}`);
     const fits = domainMatches(taskDomain, getDomains(cur ? cur.id : `${lc.implementer}/${lc.model}`));
-    if (pool && up(pool) && !isExhausted && cur?.liveness !== 'dead' && fits) { console.log(cur ? cur.id : `${lc.implementer}/${lc.model}`); return; }
+    if (pool && up(pool) && cliInstalled(lc.implementer) && !isExhausted && cur?.liveness !== 'dead' && fits) { console.log(cur ? cur.id : `${lc.implementer}/${lc.model}`); return; }
     const sub = bestByRole[role] || bestByRole.deep;
     if (!sub) { console.error(`ROUTE-NONE role=${role} all pools down`); process.exit(3); }
     console.error(`ROUTE-SWAP lane=${args.lane} pool=${pool || '?'} status=${pool ? poolStatus.pools?.[pool]?.status : 'unknown'}${cur ? '' : ' (inferred)'} -> ${sub.id} (role ${role})`);

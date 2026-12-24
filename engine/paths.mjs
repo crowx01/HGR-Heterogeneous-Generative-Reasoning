@@ -1,7 +1,7 @@
 // paths.mjs: the one place that decides where the engine finds its data, scripts and relays.
 // Nothing here is tied to one machine: every location can be set through the environment.
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { accessSync, constants, existsSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +23,18 @@ export function relayPath(cli) {
   if (existsSync(installed)) return installed;
   const bundled = join(ENGINE_DIR, 'relays', cli, 'relay.mjs');
   return existsSync(bundled) ? bundled : null;
+}
+
+// A pool can be up over HTTP while the CLI that would use it is not on this machine.
+const installed = new Map();
+export function cliInstalled(cli) {
+  if (!installed.has(cli)) {
+    const names = process.platform === 'win32' ? [`${cli}.exe`, `${cli}.cmd`] : [cli];
+    installed.set(cli, (process.env.PATH || '').split(delimiter).some((dir) => names.some((n) => {
+      try { accessSync(join(dir, n), constants.X_OK); return true; } catch { return false; }
+    })));
+  }
+  return installed.get(cli);
 }
 
 // Mission names become file names (ledger.<mission>.json, HOLD.<mission>.json).

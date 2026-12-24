@@ -13,3 +13,4 @@ engine/models.json.sha256
 *.lock.break
 *.tmp
 HANDOFF*.md
+engine/*.json.rejected-*
