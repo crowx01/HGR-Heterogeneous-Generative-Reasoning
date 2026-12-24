@@ -153,7 +153,7 @@ function windowKey(quota) {
   return null; // unknown window: only the per-mission count applies
 }
 
-// cline can drive OpenRouter on the same key as opencode and aider, so it draws on that pool.
+// cline can drive OpenRouter on the same key as opencode, so it draws on that pool.
 function meterPool(model) {
   return /^cline\/openrouter\//.test(model.id) ? 'openrouter_free' : model.quota_pool;
 }
@@ -324,7 +324,7 @@ export function effectiveScore(model, ledger) {
 // three failed runs push every deep model below code models.
 // Until record v2, opencode, kilo and cline were called with wrong model names, so an older record
 // (and the score derived from it) says nothing about the model.
-const staleRecord = (m) => Boolean(m.reliability) && m.reliability.v !== 2 && !/^(aider|agy)\//.test(m.id);
+const staleRecord = (m) => Boolean(m.reliability) && m.reliability.v !== 2 && !/^agy\//.test(m.id);
 const MAX_NET_FAILS = 5;
 function meetsFloor(m, role) {
   const net = staleRecord(m) ? 0 : (m.reliability?.fail || 0) - (m.reliability?.success || 0);

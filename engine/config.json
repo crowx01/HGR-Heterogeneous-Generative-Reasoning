@@ -37,7 +37,7 @@
       "model": "nvidia/nemotron-3-ultra-550b-a55b:free"
     },
     "patch": {
-      "implementer": "aider",
+      "implementer": "opencode",
       "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
     },
     "deep-free": {
@@ -55,30 +55,6 @@
     "kilo": {
       "implementer": "kilo",
       "model": "kilo/kilo-auto/free"
-    },
-    "aider-nim": {
-      "implementer": "aider",
-      "model": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
-    },
-    "aider-nim-code": {
-      "implementer": "aider",
-      "model": "nvidia_nim/deepseek-ai/deepseek-v4.1-flash"
-    },
-    "aider-sn": {
-      "implementer": "aider",
-      "model": "sambanova/gpt-oss-120b"
-    },
-    "aider-sn-code": {
-      "implementer": "aider",
-      "model": "sambanova/DeepSeek-V3.1"
-    },
-    "cf-deepseek": {
-      "implementer": "aider",
-      "model": "cloudflare/@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"
-    },
-    "cf-glm": {
-      "implementer": "aider",
-      "model": "cloudflare/@cf/zai-org/glm-4.7-flash"
     },
     "ernie-flash": {
       "implementer": "opencode",

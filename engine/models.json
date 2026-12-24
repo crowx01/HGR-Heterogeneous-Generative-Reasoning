@@ -1,5 +1,5 @@
 {
-  "_doc": "Model intelligence + salary DB (v3). Salaries DERIVED FROM REAL QUOTA. opencode has FOUR independent pools: openrouter_free(shared w/ cline,aider), gemini_direct(Google AI Studio), cohere_trial, openai(dead). agy own quota. Orchestrator enforces BETWEEN dispatches; the POOL quota is the hard wall.",
+  "_doc": "Model intelligence + salary DB (v3). Salaries DERIVED FROM REAL QUOTA. opencode has FOUR independent pools: openrouter_free(shared w/ cline), gemini_direct(Google AI Studio), cohere_trial, openai(dead). agy own quota. Orchestrator enforces BETWEEN dispatches; the POOL quota is the hard wall.",
   "version": "model-economy.v3",
   "quotas": {
     "openrouter_free": {
@@ -9,11 +9,10 @@
       "asof": "2026-10-28",
       "shared_by": [
         "opencode",
-        "cline",
-        "aider"
+        "cline"
       ],
       "source": "openrouter auth/key free_model_daily_requests",
-      "note": "ONE 50/day pool shared by 3 CLIs on same key; hard wall"
+      "note": "ONE 50/day pool shared by 2 CLIs on same key; hard wall"
     },
     "gemini_direct": {
       "window": "daily",
@@ -29,8 +28,7 @@
       "window": "monthly",
       "limit": "~1000/mo, 20 RPM (trial key)",
       "shared_by": [
-        "opencode",
-        "aider"
+        "opencode"
       ],
       "source": "Cohere trial key defaults (verified live, 20 models)"
     },
@@ -90,7 +88,6 @@
       "handover_to": [
         "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
         "agy/gemini-4-hydrogen-high",
-        "aider/nvidia_nim/moonshotai/kimi-k3.1-pro",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -112,7 +109,6 @@
       "lane": "kilo_subscription",
       "handover_to": [
         "agy/gemini-4-hydrogen-high",
-        "aider/nvidia_nim/moonshotai/kimi-k3.1-pro",
         "opencode/hy4-flash-free",
         "kilo/kilo-auto/free"
       ],
@@ -120,75 +116,6 @@
       "cost_salary_usd": 0.01,
       "liveness": "dead",
       "lastVerified": "2026-12-06T09:15:49.737Z"
-    },
-    {
-      "id": "aider/cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct",
-      "cli": "aider",
-      "tier": "T1_deep",
-      "raw_intel": 85,
-      "reliability": {
-        "success": 0,
-        "fail": 4
-      },
-      "intelligence": 46,
-      "role": "deep",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
-        "opencode/liquid/lfm-3-1.7b:free",
-        "opencode/cohere/tiny-aya-global",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
-      "cli": "aider",
-      "tier": "T1_deep",
-      "raw_intel": 88,
-      "reliability": {
-        "success": 0,
-        "fail": 11
-      },
-      "intelligence": 43,
-      "role": "deep",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "opencode/liquid/lfm-3-1.7b:free",
-        "opencode/cohere/tiny-aya-global",
-        "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
-      "cli": "aider",
-      "tier": "T1_deep",
-      "raw_intel": 85,
-      "reliability": {
-        "success": 0,
-        "fail": 14
-      },
-      "intelligence": 40,
-      "role": "deep",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "opencode/cohere/tiny-aya-global",
-        "opencode/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
     },
     {
       "id": "opencode/nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -205,8 +132,6 @@
       "quota_pool": "openrouter_free",
       "lane": "openrouter_free",
       "handover_to": [
-        "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
         "kilo/baidu/ernie-5.5-flash-preview:free",
         "kilo/kilo-auto/free"
       ],
@@ -228,55 +153,6 @@
       "quota_pool": "cohere_trial",
       "lane": "cohere_trial",
       "handover_to": [
-        "aider/sambanova/GLM-5.3",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "aider/cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
-      "cli": "aider",
-      "tier": "T2_strong",
-      "raw_intel": 80,
-      "reliability": {
-        "success": 1,
-        "fail": 2
-      },
-      "intelligence": 69,
-      "role": "analysis",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "aider/cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        "opencode/cohere/command-r-plus-08-2024",
-        "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-      "cli": "aider",
-      "tier": "T2_strong",
-      "raw_intel": 78,
-      "reliability": {
-        "success": 0,
-        "fail": 1
-      },
-      "intelligence": 67,
-      "role": "analysis",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "opencode/cohere/command-r-plus-08-2024",
-        "aider/nvidia_nim/thinkingmachines/inkling-2-small",
-        "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -297,8 +173,6 @@
       "quota_pool": "cohere_trial",
       "lane": "cohere_trial",
       "handover_to": [
-        "aider/cloudflare/@cf/zai-org/glm-4.7-flash",
-        "aider/nvidia_nim/thinkingmachines/inkling-2-small",
         "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "kilo/kilo-auto/free"
       ],
@@ -329,29 +203,6 @@
       "cost_salary_usd": 0.01
     },
     {
-      "id": "aider/cloudflare/@cf/openai/gpt-oss-120b",
-      "cli": "aider",
-      "tier": "T2_strong",
-      "raw_intel": 82,
-      "reliability": {
-        "success": 0,
-        "fail": 15
-      },
-      "intelligence": 37,
-      "role": "analysis",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "opencode/mimo-v2.6-flash-free",
-        "opencode/cohere/command-r7b-12-2024",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
       "id": "opencode/deepseek-v4.1-flash-free",
       "cli": "opencode",
       "tier": "T2_strong",
@@ -375,98 +226,6 @@
       "cost_salary_usd": 0.01
     },
     {
-      "id": "aider/cloudflare/@cf/aisingapore/gemma-sea-lion-v4-27b-it",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 62,
-      "reliability": {
-        "success": 1,
-        "fail": 0
-      },
-      "intelligence": 99,
-      "role": "code",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-        "opencode/cohere/command-a-plus-05-2026",
-        "aider/sambanova/GLM-5.3",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/qwen/qwen2.5-coder-32b-instruct",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 68,
-      "reliability": {
-        "success": 2,
-        "fail": 0
-      },
-      "intelligence": 99,
-      "role": "code",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-        "opencode/cohere/command-a-plus-05-2026",
-        "aider/sambanova/GLM-5.3",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 66,
-      "reliability": {
-        "success": 3,
-        "fail": 2
-      },
-      "intelligence": 99,
-      "role": "code",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "opencode/cohere/command-a-plus-05-2026",
-        "aider/sambanova/GLM-5.3",
-        "aider/cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/sambanova/GLM-5.3",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 70,
-      "reliability": {
-        "success": 0,
-        "fail": 0
-      },
-      "intelligence": 70,
-      "role": "code",
-      "salary_dispatches": 6,
-      "quota_pool": "sambanova_free",
-      "lane": "sambanova_free",
-      "handover_to": [
-        "aider/nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "aider/cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        "opencode/cohere/command-r-plus-08-2024",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
       "id": "opencode/cohere/command-r-plus-08-2024",
       "cli": "opencode",
       "tier": "T3_code",
@@ -481,31 +240,6 @@
       "quota_pool": "cohere_trial",
       "lane": "cohere_trial",
       "handover_to": [
-        "aider/cloudflare/@cf/mistralai/mistral-small-3.1-24b-instruct",
-        "aider/nvidia_nim/thinkingmachines/inkling-2-small",
-        "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/mistralai/mistral-small-3.1-24b-instruct",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 62,
-      "reliability": {
-        "success": 0,
-        "fail": 0
-      },
-      "intelligence": 62,
-      "role": "code",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "opencode/cohere/c4ai-aya-expanse-32b",
-        "aider/nvidia_nim/thinkingmachines/inkling-2-small",
         "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "kilo/kilo-auto/free"
       ],
@@ -527,31 +261,6 @@
       "quota_pool": "cohere_trial",
       "lane": "cohere_trial",
       "handover_to": [
-        "aider/cloudflare/@cf/zai-org/glm-4.7-flash",
-        "aider/nvidia_nim/thinkingmachines/inkling-2-small",
-        "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/zai-org/glm-4.7-flash",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 70,
-      "reliability": {
-        "success": 0,
-        "fail": 1
-      },
-      "intelligence": 59,
-      "role": "code",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/thinkingmachines/inkling-2-small",
-        "opencode/cohere/command-a-03-2025",
         "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "kilo/kilo-auto/free"
       ],
@@ -655,29 +364,6 @@
       "cost_salary_usd": 0.01
     },
     {
-      "id": "aider/cloudflare/@cf/qwen/qwen3.8-27b",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 70,
-      "reliability": {
-        "success": 0,
-        "fail": 2
-      },
-      "intelligence": 48,
-      "role": "code",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
-        "opencode/liquid/lfm-3-1.7b:free",
-        "opencode/cohere/tiny-aya-global",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
       "id": "opencode/google/gemma-4-31b-it:free",
       "cli": "opencode",
       "tier": "T3_code",
@@ -692,55 +378,8 @@
       "quota_pool": "openrouter_free",
       "lane": "openrouter_free",
       "handover_to": [
-        "aider/cloudflare/@cf/openai/gpt-oss-120b",
         "opencode/mimo-v2.6-flash-free",
         "opencode/cohere/command-r7b-12-2024",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 66,
-      "reliability": {
-        "success": 1,
-        "fail": 4
-      },
-      "intelligence": 33,
-      "role": "code",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "opencode/deepseek-v4.1-flash-free",
-        "opencode/cohere/tiny-aya-earth",
-        "cline/cline-free/nemotron-3.5-super-vl",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/openai/gpt-oss-20b",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 70,
-      "reliability": {
-        "success": 0,
-        "fail": 8
-      },
-      "intelligence": 27,
-      "role": "code",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "opencode/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "opencode/nemotron-3.5-lightning-free",
-        "aider/nvidia_nim/nvidia/ising-calibration-1.5-31b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -762,7 +401,6 @@
       "lane": "openrouter_free",
       "handover_to": [
         "opencode/nemotron-3.5-lightning-free",
-        "aider/nvidia_nim/nvidia/ising-calibration-1.5-31b",
         "opencode/cohere/north-mini-code-1.0",
         "kilo/kilo-auto/free"
       ],
@@ -784,31 +422,7 @@
       "quota_pool": "opencode_gateway",
       "lane": "opencode_gateway",
       "handover_to": [
-        "aider/nvidia_nim/nvidia/ising-calibration-1.5-31b",
         "opencode/cohere/north-mini-code-1.0",
-        "opencode/google/gemma-4-26b-a4b-it:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/nvidia/ising-calibration-1.5-31b",
-      "cli": "aider",
-      "tier": "T3_code",
-      "raw_intel": 62,
-      "reliability": {
-        "success": 0,
-        "fail": 4
-      },
-      "intelligence": 23,
-      "role": "code",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "opencode/cohere/north-mini-code-1.0",
-        "opencode/flint-40b-free",
         "opencode/google/gemma-4-26b-a4b-it:free",
         "kilo/kilo-auto/free"
       ],
@@ -855,29 +469,6 @@
       "handover_to": [
         "opencode/google/gemma-4-26b-a4b-it:free",
         "kilo/liquid/lfm-3-1.7b:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/thinkingmachines/inkling-2-small",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 58,
-      "reliability": {
-        "success": 0,
-        "fail": 0
-      },
-      "intelligence": 58,
-      "role": "grind",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "opencode/cohere/command-a-03-2025",
-        "kilo/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "opencode/~recursive/flint-latest:free",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -967,7 +558,6 @@
       "quota_pool": "agy_antigravity",
       "lane": "agy_antigravity",
       "handover_to": [
-        "aider/nvidia_nim/moonshotai/kimi-k3.1-pro",
         "kilo/particle-ai/particle-1:free",
         "opencode/hy4-flash-free",
         "kilo/kilo-auto/free"
@@ -990,7 +580,6 @@
       "quota_pool": "agy_antigravity",
       "lane": "agy_antigravity",
       "handover_to": [
-        "aider/nvidia_nim/moonshotai/kimi-k3.1-pro",
         "kilo/particle-ai/particle-1:free",
         "opencode/hy4-flash-free",
         "kilo/kilo-auto/free"
@@ -1013,7 +602,6 @@
       "quota_pool": "agy_antigravity",
       "lane": "agy_antigravity",
       "handover_to": [
-        "aider/nvidia_nim/moonshotai/kimi-k3.1-pro",
         "kilo/particle-ai/particle-1:free",
         "opencode/hy4-flash-free",
         "kilo/kilo-auto/free"
@@ -1036,32 +624,8 @@
       "quota_pool": "agy_antigravity",
       "lane": "agy_antigravity",
       "handover_to": [
-        "aider/nvidia_nim/moonshotai/kimi-k3.1-pro",
         "kilo/particle-ai/particle-1:free",
         "opencode/hy4-flash-free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/moonshotai/kimi-k3.1-pro",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 50,
-      "reliability": {
-        "success": 0,
-        "fail": 0
-      },
-      "intelligence": 50,
-      "role": "grind",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "kilo/particle-ai/particle-1:free",
-        "opencode/hy4-flash-free",
-        "opencode/stealth/tinsel-alpha",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1084,7 +648,6 @@
       "handover_to": [
         "opencode/hy4-flash-free",
         "opencode/stealth/tinsel-alpha",
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1109,7 +672,6 @@
       "handover_to": [
         "opencode/hy4-flash-free",
         "opencode/stealth/tinsel-alpha",
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1131,8 +693,6 @@
       "lane": "opencode_gateway",
       "handover_to": [
         "opencode/stealth/tinsel-alpha",
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1154,8 +714,6 @@
       "lane": "opencode_gateway",
       "handover_to": [
         "opencode/stealth/tinsel-alpha",
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1177,8 +735,6 @@
       "lane": "openrouter_free",
       "handover_to": [
         "opencode/subq-savant-1.4-free",
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1199,8 +755,6 @@
       "quota_pool": "opencode_gateway",
       "lane": "opencode_gateway",
       "handover_to": [
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
         "opencode/liquid/lfm-3-1.7b:free",
         "kilo/kilo-auto/free"
       ],
@@ -1222,8 +776,6 @@
       "quota_pool": "opencode_gateway",
       "lane": "opencode_gateway",
       "handover_to": [
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
         "opencode/liquid/lfm-3-1.7b:free",
         "kilo/kilo-auto/free"
       ],
@@ -1245,32 +797,7 @@
       "quota_pool": "opencode_gateway",
       "lane": "opencode_gateway",
       "handover_to": [
-        "aider/cloudflare/@cf/qwen/qwen3.8-27b",
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
         "opencode/liquid/lfm-3-1.7b:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/mistral/mistral-7b-instruct-v0.2-lora",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 54,
-      "reliability": {
-        "success": 0,
-        "fail": 1
-      },
-      "intelligence": 43,
-      "role": "grind",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/mistralai/mistral-large-4-1t-a52b",
-        "opencode/liquid/lfm-3-1.7b:free",
-        "opencode/cohere/tiny-aya-global",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1291,32 +818,7 @@
       "quota_pool": "openrouter_free",
       "lane": "openrouter_free",
       "handover_to": [
-        "aider/nvidia_nim/poolside/laguna-xs-2.1",
         "opencode/cohere/tiny-aya-global",
-        "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/poolside/laguna-xs-2.1",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 52,
-      "reliability": {
-        "success": 1,
-        "fail": 2
-      },
-      "intelligence": 41,
-      "role": "grind",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "opencode/cohere/tiny-aya-global",
-        "opencode/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1338,8 +840,6 @@
       "lane": "cohere_trial",
       "handover_to": [
         "opencode/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1361,100 +861,6 @@
       "lane": "cohere_trial",
       "handover_to": [
         "opencode/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/daily-co/phonellm-mini-alpha-2",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 50,
-      "reliability": {
-        "success": 0,
-        "fail": 1
-      },
-      "intelligence": 39,
-      "role": "grind",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
-        "kilo/baidu/ernie-5.5-flash-preview:free",
-        "opencode/baidu/ernie-5.5-flash-preview:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/ibm-granite/granite-4.0-h-micro",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 50,
-      "reliability": {
-        "success": 0,
-        "fail": 1
-      },
-      "intelligence": 39,
-      "role": "grind",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
-        "kilo/baidu/ernie-5.5-flash-preview:free",
-        "opencode/baidu/ernie-5.5-flash-preview:free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/nvidia/nemotron-3.5-bolt-e4b",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 50,
-      "reliability": {
-        "success": 1,
-        "fail": 2
-      },
-      "intelligence": 39,
-      "role": "grind",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "kilo/baidu/ernie-5.5-flash-preview:free",
-        "opencode/baidu/ernie-5.5-flash-preview:free",
-        "aider/cloudflare/@cf/openai/gpt-oss-120b",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/nvidia_nim/stepfun-ai/step-5-preview",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 50,
-      "reliability": {
-        "success": 1,
-        "fail": 2
-      },
-      "intelligence": 39,
-      "role": "grind",
-      "salary_dispatches": 10,
-      "quota_pool": "nvidia_nim_free",
-      "lane": "nvidia_nim_free",
-      "handover_to": [
-        "kilo/baidu/ernie-5.5-flash-preview:free",
-        "opencode/baidu/ernie-5.5-flash-preview:free",
-        "aider/cloudflare/@cf/openai/gpt-oss-120b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1476,7 +882,6 @@
       "lane": "kilo_subscription",
       "handover_to": [
         "opencode/baidu/ernie-5.5-flash-preview:free",
-        "aider/cloudflare/@cf/openai/gpt-oss-120b",
         "opencode/mimo-v2.6-flash-free",
         "kilo/kilo-auto/free"
       ],
@@ -1500,7 +905,6 @@
       "quota_pool": "openrouter_free",
       "lane": "openrouter_free",
       "handover_to": [
-        "aider/cloudflare/@cf/openai/gpt-oss-120b",
         "opencode/mimo-v2.6-flash-free",
         "opencode/cohere/command-r7b-12-2024",
         "kilo/kilo-auto/free"
@@ -1523,7 +927,6 @@
       "quota_pool": "openrouter_free",
       "lane": "openrouter_free",
       "handover_to": [
-        "aider/cloudflare/@cf/openai/gpt-oss-120b",
         "opencode/mimo-v2.6-flash-free",
         "opencode/cohere/command-r7b-12-2024",
         "kilo/kilo-auto/free"
@@ -1546,7 +949,6 @@
       "quota_pool": "openrouter_free",
       "lane": "openrouter_free",
       "handover_to": [
-        "aider/cloudflare/@cf/openai/gpt-oss-120b",
         "opencode/mimo-v2.6-flash-free",
         "opencode/cohere/command-r7b-12-2024",
         "kilo/kilo-auto/free"
@@ -1570,8 +972,6 @@
       "lane": "opencode_gateway",
       "handover_to": [
         "opencode/cohere/command-r7b-12-2024",
-        "aider/cloudflare/@cf/google/gemma-4-26b-a4b-it",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1592,8 +992,6 @@
       "quota_pool": "cohere_trial",
       "lane": "cohere_trial",
       "handover_to": [
-        "aider/cloudflare/@cf/google/gemma-4-26b-a4b-it",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
         "opencode/deepseek-v4.1-flash-free",
         "kilo/kilo-auto/free"
       ],
@@ -1615,32 +1013,7 @@
       "quota_pool": "cohere_trial",
       "lane": "cohere_trial",
       "handover_to": [
-        "aider/cloudflare/@cf/google/gemma-4-26b-a4b-it",
-        "aider/nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
         "opencode/deepseek-v4.1-flash-free",
-        "kilo/kilo-auto/free"
-      ],
-      "note": "live-tiered",
-      "cost_salary_usd": 0.01
-    },
-    {
-      "id": "aider/cloudflare/@cf/google/gemma-4-26b-a4b-it",
-      "cli": "aider",
-      "tier": "T4_grind",
-      "raw_intel": 55,
-      "reliability": {
-        "success": 0,
-        "fail": 2
-      },
-      "intelligence": 33,
-      "role": "grind",
-      "salary_dispatches": 8,
-      "quota_pool": "cloudflare_free",
-      "lane": "cloudflare_free",
-      "handover_to": [
-        "aider/nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
-        "opencode/deepseek-v4.1-flash-free",
-        "opencode/cohere/tiny-aya-earth",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1709,7 +1082,6 @@
       "handover_to": [
         "kilo/nvidia/nemotron-3.5-super-vl:free",
         "opencode/iceman-free",
-        "aider/cloudflare/@cf/openai/gpt-oss-20b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1731,7 +1103,6 @@
       "lane": "kilo_subscription",
       "handover_to": [
         "opencode/iceman-free",
-        "aider/cloudflare/@cf/openai/gpt-oss-20b",
         "opencode/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "kilo/kilo-auto/free"
       ],
@@ -1755,9 +1126,7 @@
       "quota_pool": "opencode_gateway",
       "lane": "opencode_gateway",
       "handover_to": [
-        "aider/cloudflare/@cf/openai/gpt-oss-20b",
         "opencode/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "aider/nvidia_nim/nvidia/ising-calibration-1.5-31b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",
@@ -1778,9 +1147,7 @@
       "quota_pool": "opencode_gateway",
       "lane": "opencode_gateway",
       "handover_to": [
-        "aider/cloudflare/@cf/openai/gpt-oss-20b",
         "opencode/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "aider/nvidia_nim/nvidia/ising-calibration-1.5-31b",
         "kilo/kilo-auto/free"
       ],
       "note": "live-tiered",

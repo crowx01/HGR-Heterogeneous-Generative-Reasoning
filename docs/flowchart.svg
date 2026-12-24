@@ -121,7 +121,7 @@
     <rect x="150" y="676" width="112" height="42" rx="10" fill="url(#gDeep)"/><text x="206" y="696" class="chip-t">agy</text><text x="206" y="711" class="chip-s">claude / gemini</text>
     <rect x="272" y="676" width="122" height="42" rx="10" fill="url(#gDeep)"/><text x="333" y="696" class="chip-t">opencode</text><text x="333" y="711" class="chip-s">gemini / cohere</text>
     <rect x="404" y="676" width="112" height="42" rx="10" fill="url(#gDeep)"/><text x="460" y="696" class="chip-t">cline</text><text x="460" y="711" class="chip-s">nemotron</text>
-    <rect x="526" y="676" width="112" height="42" rx="10" fill="url(#gDeep)"/><text x="582" y="696" class="chip-t">aider</text><text x="582" y="711" class="chip-s">openrouter</text>
+    <rect x="526" y="676" width="112" height="42" rx="10" fill="url(#gDeep)"/><text x="582" y="696" class="chip-t">kilo</text><text x="582" y="711" class="chip-s">kilo gateway</text>
     <rect x="648" y="676" width="86" height="42" rx="10" fill="#15754A"/><text x="691" y="696" class="chip-t" font-size="12">+ fleet</text><text x="691" y="711" class="chip-s">all providers</text>
   </g>
   <rect x="150" y="728" width="584" height="46" rx="10" fill="#d4ecde"/>

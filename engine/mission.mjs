@@ -65,7 +65,7 @@ function recordReliability(dir, modelId, field) {
       // v2: counted after opencode, kilo and cline dispatches got correct model names. Older counts
       // for those CLIs blame the model for a bad command line, so start again.
       const old = rel[modelId];
-      const r = old && (old.v === 2 || /^(aider|agy)\//.test(modelId)) ? old : { success: 0, fail: 0 };
+      const r = old && (old.v === 2 || /^agy\//.test(modelId)) ? old : { success: 0, fail: 0 };
       r.v = 2;
       r[field] = (r[field] || 0) + 1;
       if (field === "success") r.lastSuccess = new Date().toISOString();
@@ -259,9 +259,10 @@ function writeResult(outDir, obj) {
 // CLIs (agy/antigravity, kilo gateway) are allowed fleet lanes.
 const isBanned = (m) => m.cli === "claude" || /^claude\//.test(m.id);
 
+const runnable = (cli) => Boolean(relayPath(cli)) && cliInstalled(cli);
 function usable(model, sel) {
   if (!model || isBanned(model) || sel.skip?.has(model.id)) return false;
-  if (!relayPath(model.cli) || !(sel.installed ?? cliInstalled)(model.cli)) return false; // checked before spend, so no quota goes to a CLI that cannot run
+  if (!(sel.runnable ?? runnable)(model.cli)) return false; // checked before spend, so no quota goes to a CLI that cannot run
   if (sel.role === "cyber" && !isCyberModel(model)) return false;
   return poolUp(sel.poolStatus, model.quota_pool)
     && isEligible(model, sel.ledger, sel.modelsData, taskFor(sel.role, sel.task), { poolStatus: sel.poolStatus });
@@ -634,13 +635,13 @@ function selfTest() {
   assert(salaryRemaining({ id: "a", salary_dispatches: 3 }, led) === 2, "salaryRemaining number");
   assert(salaryRemaining({ id: "x", salary_dispatches: "inf" }, led) === "inf", "salaryRemaining inf");
   const models = [
-    { id: "d1", role: "deep", intelligence: 90, quota_pool: "P_UP", salary_dispatches: 2, cli: "aider", handover_to: ["d2", "c1"] },
-    { id: "d2", role: "deep", intelligence: 95, quota_pool: "P_DOWN", salary_dispatches: 2, cli: "aider", handover_to: [] },
+    { id: "d1", role: "deep", intelligence: 90, quota_pool: "P_UP", salary_dispatches: 2, cli: "other", handover_to: ["d2", "c1"] },
+    { id: "d2", role: "deep", intelligence: 95, quota_pool: "P_DOWN", salary_dispatches: 2, cli: "other", handover_to: [] },
     { id: "c1", role: "code", intelligence: 70, quota_pool: "P_UP", salary_dispatches: 2, cli: "kilo", handover_to: [] },
   ];
   const modelsData = { models, quotas: {} };
   const poolStatus = { pools: { P_UP: { status: "UP" }, P_DOWN: { status: "DOWN" } } };
-  const sel = (role, extra = {}) => ({ role, modelsData, poolStatus, installed: () => true, task: { domain: "both" }, ledger: { dispatches: {}, chokes: [] }, ...extra });
+  const sel = (role, extra = {}) => ({ role, modelsData, poolStatus, runnable: () => true, task: { domain: "both" }, ledger: { dispatches: {}, chokes: [] }, ...extra });
   assert(select(sel("deep")).id === "d1", "select skips down pool for lower-intel up");
   assert(select(sel("grind")).id === "d1", "select falls back cross-role to best up by intel");
   assert(nextModel("d2", sel("deep", { ledger: { dispatches: {}, chokes: ["d1"] } })).id === "c1", "nextModel walks past down");

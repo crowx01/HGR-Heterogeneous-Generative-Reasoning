@@ -15,7 +15,6 @@
 - Per-model liveness: economy.mjs excludes dead models; live-tier.mjs probes each model's CLI and writes liveness/lastVerified per id into models.json. Conservative classifier preserves alive models.
 - Import main-guard: IS_MAIN gate in live-tier.mjs forces NOPROBE and DRY when the module is imported rather than run directly.
 - OS-level roster immutability: models.json held chattr +i; writeRoster lifts, writes, re-locks in finally. Degrades gracefully.
-- Aider shell access: --allow-shell flag (default off) on the aider relay. mission.mjs passes it on every aider dispatch.
 - Engine-bypass mechanical gates (engine/hooks/): engine_gate.sh denies manual lane steering and roster writes; dispatch_log.sh audits each dispatch with a timestamped pool_status snapshot.
 
 ## 2026-12-24
@@ -36,6 +35,7 @@ Economy
 - Quota marks always expire (7 days at most), and a scanned target's 429 no longer counts as one.
 
 Roster
+- The fleet now runs on opencode, kilo, cline and agy. The NVIDIA NIM, SambaNova and Cloudflare pools left the roster with the CLI that drove them. Provider keys are read from `~/.config/delegate-skills/providers.env`.
 - An outage or a logged-out CLI no longer empties the roster. The 6h re-tier runs again (the status scan kept resetting its clock).
 - The guard protects the config directory (it was watching the work directory) and leaves the engine's own re-tier alone. What it undoes is kept as `<file>.rejected-<time>`.
 

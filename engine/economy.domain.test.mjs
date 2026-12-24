@@ -45,9 +45,9 @@ const TEST_MODELS = {
     pool_b: { window: 'daily', limit: 'inf' }
   },
   models: [
-    { id: 'aider/nvidia_nim/deepseek-ai/deepseek-v4.1-flash', cli: 'aider', tier: 'T3', intelligence: 75, role: 'code', salary_dispatches: 'inf', quota_pool: 'pool_a', lane: 'l1', handover_to: [] },
+    { id: 'agy/deepseek-ai/deepseek-v4.1-flash', cli: 'agy', tier: 'T3', intelligence: 75, role: 'code', salary_dispatches: 'inf', quota_pool: 'pool_a', lane: 'l1', handover_to: [] },
     { id: 'opencode/cohere/command-r', cli: 'opencode', tier: 'T2', intelligence: 60, role: 'analysis', salary_dispatches: 'inf', quota_pool: 'pool_b', lane: 'l2', handover_to: [] },
-    { id: 'aider/nvidia_nim/nvidia/nemotron-ultra-550b', cli: 'aider', tier: 'T1', intelligence: 90, role: 'deep', salary_dispatches: 'inf', quota_pool: 'pool_a', lane: 'l3', handover_to: [] },
+    { id: 'agy/nvidia/nemotron-ultra-550b', cli: 'agy', tier: 'T1', intelligence: 90, role: 'deep', salary_dispatches: 'inf', quota_pool: 'pool_a', lane: 'l3', handover_to: [] },
     { id: 'unknown-model-id', cli: 'agy', tier: 'T2', intelligence: 65, role: 'analysis', salary_dispatches: 'inf', quota_pool: 'pool_a', lane: 'l4', handover_to: [] },
     { id: 'agy/gemini-3.8-flash-medium', cli: 'agy', tier: 'T3', intelligence: 55, role: 'code', salary_dispatches: 'inf', quota_pool: 'pool_a', lane: 'l5', handover_to: [] }
   ]

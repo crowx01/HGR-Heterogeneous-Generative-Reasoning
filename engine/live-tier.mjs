@@ -5,7 +5,7 @@
 // tiers by intelligence, derives salary from quota, builds cross-pool fallback chains, and writes
 // free_models.json + models.json. Re-runnable: this IS the live tiering (run on demand or schedule).
 //
-// Keys are read from the aider env file at runtime (never passed on a command line), so running this
+// Keys are read from the provider env file at runtime (never passed on a command line), so running this
 // via a delegate brief leaks no secrets. Usage: node live-tier.mjs [--no-probe] [--dry]
 import fs from 'node:fs';
 import { execFileSync, execSync, spawn } from 'node:child_process';
@@ -79,7 +79,7 @@ function sizeScore(s) {
 }
 const score = id => { const s = String(id).toLowerCase(); for (const [re, n] of RUBRIC) if (re.test(s)) return n; return sizeScore(s); };
 const tierOf = n => n >= 85 ? ['T1_deep', 'deep'] : n >= 75 ? ['T2_strong', 'analysis'] : n >= 60 ? ['T3_code', 'code'] : ['T4_grind', 'grind'];
-const SALARY = { openrouter_free: 6, gemini_direct: 12, cohere_trial: 10, nvidia_nim_free: 10, sambanova_free: 6, cloudflare_free: 8, opencode_gateway: 10, kilo_subscription: 12, agy_antigravity: 2 };
+const SALARY = { openrouter_free: 6, gemini_direct: 12, cohere_trial: 10, opencode_gateway: 10, kilo_subscription: 12, agy_antigravity: 2 };
 
 const NONCHAT = /embed|rerank|reward|guard|content-safety|-vision|vision-|lyria|clip|whisper|tts|parse|moderation|translate|ocr|image|flux|diffusion|sdxl|openrouter\/free$|video|synthetic/i;
 const PAID = /insufficient|add credits|requires? (credit|payment|more credit)|payment required|billing|not available on your plan|upgrade your|purchase|out of credit|credit_balance|enterprise|paid plan|only available/i;
@@ -174,12 +174,6 @@ if (STATUS) {
     'https://openrouter.ai/api/v1/models', { authorization: `Bearer ${K.OPENROUTER_API_KEY}` },
     j => (j.data || []).filter(m => /:free$/.test(m.id) || (m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0)).map(m => m.id),
     id => id, (m, to) => oaiTimed('https://openrouter.ai/api/v1', K.OPENROUTER_API_KEY, m, to)]);
-  if (K.NVIDIA_NIM_API_KEY) defs.push(['nvidia_nim_free', 'aider',
-    'https://integrate.api.nvidia.com/v1/models', { authorization: `Bearer ${K.NVIDIA_NIM_API_KEY}` },
-    j => (j.data || []).map(m => 'nvidia_nim/' + m.id), id => id.replace(/^nvidia_nim\//, ''), (m, to) => oaiTimed('https://integrate.api.nvidia.com/v1', K.NVIDIA_NIM_API_KEY, m, to)]);
-  if (K.SAMBANOVA_API_KEY) defs.push(['sambanova_free', 'aider',
-    'https://api.sambanova.ai/v1/models', { authorization: `Bearer ${K.SAMBANOVA_API_KEY}` },
-    j => (j.data || []).map(m => 'sambanova/' + m.id), id => id.replace(/^sambanova\//, ''), (m, to) => oaiTimed('https://api.sambanova.ai/v1', K.SAMBANOVA_API_KEY, m, to)]);
   if (K.COHERE_API_KEY) defs.push(['cohere_trial', 'opencode',
     'https://api.cohere.com/v1/models?page_size=300', { authorization: `Bearer ${K.COHERE_API_KEY}` },
     j => (j.models || []).filter(m => (m.endpoints || []).includes('chat')).map(m => m.name), id => id,
@@ -188,10 +182,6 @@ if (STATUS) {
     `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200`, { 'x-goog-api-key': K.GEMINI_API_KEY },
     j => (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')), id => id,
     (m, to) => getJSON(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { 'x-goog-api-key': K.GEMINI_API_KEY }, 'POST', { contents: [{ parts: [{ text: PROMPT }] }], generationConfig: { maxOutputTokens: 8 } }, to)]);
-  if (K.CLOUDFLARE_API_KEY && K.CLOUDFLARE_ACCOUNT_ID) defs.push(['cloudflare_free', 'aider',
-    `https://api.cloudflare.com/client/v4/accounts/${K.CLOUDFLARE_ACCOUNT_ID}/ai/models/search?per_page=200`, { authorization: `Bearer ${K.CLOUDFLARE_API_KEY}` },
-    j => (j.result || []).filter(m => m.task && /text.?generation/i.test(m.task.name || '')).map(m => 'cloudflare/' + m.name), id => id.replace(/^cloudflare\//, ''),
-    (m, to) => getJSON(`https://api.cloudflare.com/client/v4/accounts/${K.CLOUDFLARE_ACCOUNT_ID}/ai/run/${m}`, { authorization: `Bearer ${K.CLOUDFLARE_API_KEY}` }, 'POST', { messages: [{ role: 'user', content: PROMPT }] }, to)]);
 
   function oaiTimed(base, key, model, to) { return getJSON(`${base}/chat/completions`, { authorization: `Bearer ${key}` }, 'POST', { model, messages: [{ role: 'user', content: PROMPT }], max_tokens: 8 }, to); }
 
@@ -295,12 +285,6 @@ if (K.OPENROUTER_API_KEY) await keyedPool('openrouter_free', 'opencode', 'openro
   'https://openrouter.ai/api/v1/models', { authorization: `Bearer ${K.OPENROUTER_API_KEY}` },
   j => j.data.filter(m => /:free$/.test(m.id) || (m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0)).map(m => m.id),
   id => id, m => oaiProbe('https://openrouter.ai/api/v1', K.OPENROUTER_API_KEY, m));
-if (K.NVIDIA_NIM_API_KEY) await keyedPool('nvidia_nim_free', 'aider', 'nvidia_nim/', 'https://integrate.api.nvidia.com/v1',
-  'https://integrate.api.nvidia.com/v1/models', { authorization: `Bearer ${K.NVIDIA_NIM_API_KEY}` },
-  j => j.data.map(m => 'nvidia_nim/' + m.id), id => id.replace(/^nvidia_nim\//, ''), m => oaiProbe('https://integrate.api.nvidia.com/v1', K.NVIDIA_NIM_API_KEY, m));
-if (K.SAMBANOVA_API_KEY) await keyedPool('sambanova_free', 'aider', 'sambanova/', 'https://api.sambanova.ai/v1',
-  'https://api.sambanova.ai/v1/models', { authorization: `Bearer ${K.SAMBANOVA_API_KEY}` },
-  j => j.data.map(m => 'sambanova/' + m.id), id => id.replace(/^sambanova\//, ''), m => oaiProbe('https://api.sambanova.ai/v1', K.SAMBANOVA_API_KEY, m));
 if (K.COHERE_API_KEY) await keyedPool('cohere_trial', 'opencode', 'cohere/', 'https://api.cohere.com/v1',
   'https://api.cohere.com/v1/models?page_size=300', { authorization: `Bearer ${K.COHERE_API_KEY}` },
   j => (j.models || []).filter(m => (m.endpoints || []).includes('chat')).map(m => m.name), id => id,
@@ -309,10 +293,6 @@ if (K.GEMINI_API_KEY) await keyedPool('gemini_direct', 'opencode', 'google/', 'h
   `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200`, { 'x-goog-api-key': K.GEMINI_API_KEY },
   j => (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')), id => id,
   m => getJSON(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { 'x-goog-api-key': K.GEMINI_API_KEY }, 'POST', { contents: [{ parts: [{ text: PROMPT }] }], generationConfig: { maxOutputTokens: 8 } }));
-if (K.CLOUDFLARE_API_KEY && K.CLOUDFLARE_ACCOUNT_ID) await keyedPool('cloudflare_free', 'aider', 'cloudflare/', 'https://api.cloudflare.com/client/v4',
-  `https://api.cloudflare.com/client/v4/accounts/${K.CLOUDFLARE_ACCOUNT_ID}/ai/models/search?per_page=200`, { authorization: `Bearer ${K.CLOUDFLARE_API_KEY}` },
-  j => (j.result || []).filter(m => m.task && /text.?generation/i.test(m.task.name || '')).map(m => 'cloudflare/' + m.name), id => id.replace(/^cloudflare\//, ''),
-  m => getJSON(`https://api.cloudflare.com/client/v4/accounts/${K.CLOUDFLARE_ACCOUNT_ID}/ai/run/${m}`, { authorization: `Bearer ${K.CLOUDFLARE_API_KEY}` }, 'POST', { messages: [{ role: 'user', content: PROMPT }] }));
 
 // ---- CLI-native free catalogs (own auth; no API probe) ----
 function cliPool(pool, cli, prefix, endpoint, cmd, filter) {
@@ -425,7 +405,7 @@ if (mjLive && Array.isArray(mjLive.models)) {
 const REL = (() => { try { return JSON.parse(fs.readFileSync(`${DIR}/reliability.json`, 'utf8')); } catch { return {}; } })();
 // Before v2, opencode, kilo and cline got wrong model names, so their recorded failures say nothing
 // about the models.
-const relOf = (id) => { const r = REL[id]; return r && (r.v === 2 || /^(aider|agy)\//.test(id)) ? r : { success: 0, fail: 0 }; };
+const relOf = (id) => { const r = REL[id]; return r && (r.v === 2 || /^agy\//.test(id)) ? r : { success: 0, fail: 0 }; };
 const models = ((mjLive && mjLive.models) || []).filter(m => !pools[m.quota_pool]);
 const seen = new Set(models.map(m => m.id));
 for (const [pool, v] of Object.entries(pools)) {

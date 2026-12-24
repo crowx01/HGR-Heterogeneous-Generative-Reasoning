@@ -15,7 +15,7 @@ function defaultConfigDir() {
 }
 export const CONFIG_DIR = process.env.CONFIG_DIR || defaultConfigDir();
 export const SKILLS_DIR = process.env.SKILLS_DIR || join(homedir(), '.claude', 'skills');
-export const PROVIDER_ENV_FILE = process.env.PROVIDER_ENV_FILE || join(homedir(), '.config', 'aider', 'providers.env');
+export const PROVIDER_ENV_FILE = process.env.PROVIDER_ENV_FILE || join(homedir(), '.config', 'delegate-skills', 'providers.env');
 
 // An installed delegate skill wins; the relay bundled in this repo is the fallback.
 export function relayPath(cli) {

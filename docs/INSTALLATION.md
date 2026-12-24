@@ -30,7 +30,7 @@ cp engine/*.mjs ~/.config/delegate-skills/
 | --- | --- |
 | `CONFIG_DIR` | see above |
 | `SKILLS_DIR` | `~/.claude/skills` |
-| `PROVIDER_ENV_FILE` | `~/.config/aider/providers.env` |
+| `PROVIDER_ENV_FILE` | `~/.config/delegate-skills/providers.env` |
 
 ## Relays
 Each CLI is driven by a `relay.mjs`. The repo ships one per CLI in `engine/relays/`. If you have the delegate skills from `amElnagdy/delegate-skills` installed, the relay in `~/.claude/skills/<cli>-delegate/scripts/` is used instead.
@@ -43,12 +43,6 @@ Install only the CLIs you plan to route to. Here are the commands for each CLI:
 npm i -g opencode-ai
 opencode auth login
 ```
-
-### aider
-```
-python -m pip install aider-chat
-```
-Provider key is set in the environment.
 
 ### cline
 Install the Cline CLI, then:
@@ -63,7 +57,7 @@ agy help
 ```
 
 ### kilo (Kilo Code CLI)
-Install with `npm i -g @kilocode/cli`, then authenticate with `kilo auth login`. Kilo is a fork of opencode. It authenticates through its own login and does not use environment API keys (only aider uses environment keys). Use its free models (for example `kilo/kilo-auto/free`); the `kilo/~...-latest` hosted aliases need paid Kilo Gateway credits.
+Install with `npm i -g @kilocode/cli`, then authenticate with `kilo auth login`. Kilo is a fork of opencode. It authenticates through its own login and does not use environment API keys. Use its free models (for example `kilo/kilo-auto/free`); the `kilo/~...-latest` hosted aliases need paid Kilo Gateway credits.
 
 ## Verify the install
 Run the test suite. It uses stub CLIs, so nothing is spent:
@@ -79,7 +73,7 @@ node engine/route.mjs --json
 node engine/economy.mjs pick --role deep --mission demo
 ```
 
-`mission.mjs` is a real run: it dispatches your brief, and agy and aider run commands without asking.
+`mission.mjs` is a real run: it dispatches your brief, and agy runs commands without asking.
 
 ## Troubleshooting
 - A bare `opencode run` errors without a model. Pass `--model` or a lane.

@@ -22,7 +22,7 @@ Sends one brief to several lanes at once. Flags: `--brief`, `--lanes`, `--missio
 Lists and probes models and rebuilds `models.json` and `free_models.json`. `--status` only refreshes `pool_status.json`. `--no-probe` skips the test prompts, `--dry` writes nothing.
 
 ## engine/invoke.mjs
-Model names and permission flags per CLI. `opencode` and `kilo` need `provider/model`, `cline` takes the provider in its own flag, `aider` and `agy` take the rest of the roster id as it is.
+Model names and permission flags per CLI. `opencode` and `kilo` need `provider/model`, `cline` takes the provider in its own flag, `agy` takes the rest of the roster id as it is.
 
 ## engine/run.mjs, exhaust.mjs, guard.mjs, lock.mjs, infer.mjs
 Relay processes: start them, and stop them with the engine. Quota errors and their reset times. Snapshot and restore of the critical files. File lock and atomic writes. Pool and role guesses for lanes that are not in the roster.

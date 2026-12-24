@@ -5,7 +5,7 @@
 //             need "openrouter/" in front. "opencode run -m deepseek-v4.1-flash-free" fails.
 //   kilo      needs provider/model too, and its provider is "kilo".
 //   cline     takes the provider in its own flag.
-//   aider/agy take <rest> unchanged.
+//   agy       takes <rest> unchanged.
 
 export function stripCli(cli, id) {
   return id.startsWith(cli + '/') ? id.slice(cli.length + 1) : id;
@@ -40,14 +40,11 @@ export function readOnlyArgs(cli) {
   return [cli === 'cline' ? '--plan' : '--read-only'];
 }
 
-// What a headless run needs to do real work on this machine. These lift the CLI's own guards:
+// What a headless run needs to do real work on this machine. This lifts the CLI's own guard:
 //   agy    cannot answer a permission prompt, so without this every command is denied and the step
 //          produces nothing.
-//   aider  runs shell commands only when allowed, and maps the whole enclosing git repo unless it
-//          is told to stay in --cd.
 export function writeArgs(cli) {
   if (cli === 'agy') return ['--dangerously-skip-permissions'];
-  if (cli === 'aider') return ['--subtree-only', '--allow-shell'];
   return [];
 }
 

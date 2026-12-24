@@ -26,7 +26,7 @@ const HELP_TEXT = `
 #   --timeout <dur>  limit per lane, e.g. 90s, 20m, 1h30m (default: 30m).
 #   --mission <name> ledger to charge the dispatches to. Without it nothing is metered.
 #   --domain <d>     drop lanes whose model does not fit this domain (default: both).
-#   --full-access    let writing lanes run commands unattended (agy, aider), as mission.mjs does.
+#   --full-access    let writing lanes run commands unattended (agy), as mission.mjs does.
 #                    Off by default: without it agy answers from the brief and cannot run tools.
 #
 # Every lane shares --cd. Lanes marked readOnly in config.json stay read-only; writing lanes in one

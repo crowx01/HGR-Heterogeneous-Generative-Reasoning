@@ -38,7 +38,7 @@ function world({ models, quotas = {}, lanes = {}, pools, script = {}, brief = 'd
   dirs.push(root);
   const w = { root, cfg: join(root, 'cfg'), cd: join(root, 'cd'), out: join(root, 'out'), log: join(root, 'relay.log') };
   for (const d of [w.cfg, w.cd]) mkdirSync(d);
-  for (const cli of ['opencode', 'kilo', 'cline', 'aider', 'agy']) {
+  for (const cli of ['opencode', 'kilo', 'cline', 'agy', 'other']) {
     const dir = join(root, 'skills', `${cli}-delegate`, 'scripts');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'relay.mjs'), STUB);
@@ -51,7 +51,7 @@ function world({ models, quotas = {}, lanes = {}, pools, script = {}, brief = 'd
   w.brief = join(root, 'brief');
   writeFileSync(w.brief, typeof brief === 'string' ? brief : JSON.stringify(brief));
   mkdirSync(join(root, 'bin'));
-  for (const cli of ['opencode', 'kilo', 'cline', 'aider', 'agy']) writeFileSync(join(root, 'bin', cli), '#!/bin/sh\necho up\n', { mode: 0o755 });
+  for (const cli of ['opencode', 'kilo', 'cline', 'agy', 'other']) writeFileSync(join(root, 'bin', cli), '#!/bin/sh\necho up\n', { mode: 0o755 });
   w.env = { PATH: `${join(root, 'bin')}:${dirname(process.execPath)}`, HOME: root, CONFIG_DIR: w.cfg, SKILLS_DIR: join(root, 'skills'), RELAY_LOG: w.log, RELAY_SCRIPT: JSON.stringify(script) };
   w.json = (name) => JSON.parse(readFileSync(join(w.cfg, name), 'utf8'));
   w.calls = () => (existsSync(w.log) ? readFileSync(w.log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -75,14 +75,14 @@ test('every CLI gets the model name it accepts', () => {
   assert.deepEqual(name('kilo/kilo-auto/free', 'kilo_subscription'), { model: 'kilo/kilo-auto/free' });
   assert.deepEqual(name('cline/openrouter/nvidia/x:free', 'cline'), { provider: 'openrouter', model: 'nvidia/x:free' });
   assert.deepEqual(name('cline/cline-free/nemotron', 'cline'), { provider: 'cline', model: 'cline-free/nemotron' });
-  assert.deepEqual(name('aider/sambanova/gpt-oss-120b', 'sambanova_free'), { model: 'sambanova/gpt-oss-120b' });
+  assert.deepEqual(name('agy/alpha/gpt-oss-120b', 'p'), { model: 'alpha/gpt-oss-120b' });
 });
 
 test('a lane maps to its own roster row, never to a namesake at another provider', () => {
-  const models = [row('aider/cloudflare/@cf/openai/gpt-oss-120b'), row('aider/sambanova/gpt-oss-120b'), row('aider/x/solo')];
-  assert.equal(rosterModelFor({ implementer: 'aider', model: 'sambanova/gpt-oss-120b' }, models).id, 'aider/sambanova/gpt-oss-120b');
-  assert.equal(rosterModelFor({ implementer: 'aider', model: 'other/gpt-oss-120b' }, models), null);
-  assert.equal(rosterModelFor({ implementer: 'aider', model: 'renamed/solo' }, models).id, 'aider/x/solo');
+  const models = [row('agy/beta/@x/gpt-oss-120b'), row('agy/alpha/gpt-oss-120b'), row('agy/x/solo')];
+  assert.equal(rosterModelFor({ implementer: 'agy', model: 'alpha/gpt-oss-120b' }, models).id, 'agy/alpha/gpt-oss-120b');
+  assert.equal(rosterModelFor({ implementer: 'agy', model: 'other/gpt-oss-120b' }, models), null);
+  assert.equal(rosterModelFor({ implementer: 'agy', model: 'renamed/solo' }, models).id, 'agy/x/solo');
 });
 
 test('quota marks: real errors only, and they always expire', () => {
@@ -122,35 +122,35 @@ test('lock: takes over from a dead process, refuses to run next to a live one', 
 });
 
 test('parallel spends are all counted, and a shared pool stops every mission', async () => {
-  const w = world({ models: [row('aider/a', { salary_dispatches: 'inf' })], quotas: { p: { window: 'daily', limit: 10 } } });
+  const w = world({ models: [row('agy/a', { salary_dispatches: 'inf' })], quotas: { p: { window: 'daily', limit: 10 } } });
   const spend = (mission) => new Promise((resolve) => {
     let out = '';
-    const c = spawn(process.execPath, [join(ENGINE, 'economy.mjs'), 'spend', '--model', 'aider/a', '--mission', mission], { env: w.env });
+    const c = spawn(process.execPath, [join(ENGINE, 'economy.mjs'), 'spend', '--model', 'agy/a', '--mission', mission], { env: w.env });
     c.stdout.on('data', (d) => { out += d; });
     c.on('close', () => resolve(JSON.parse(out).model));
   });
   const got = await Promise.all(Array.from({ length: 14 }, (_, i) => spend(i % 2 ? 'one' : 'two')));
   assert.equal(got.filter(Boolean).length, 10);
-  assert.equal((w.json('ledger.one.json').dispatches['aider/a'] || 0) + (w.json('ledger.two.json').dispatches['aider/a'] || 0), 10);
+  assert.equal((w.json('ledger.one.json').dispatches['agy/a'] || 0) + (w.json('ledger.two.json').dispatches['agy/a'] || 0), 10);
 });
 
 test('economy: bad mission names, zero salary, unknown domains', () => {
-  const w = world({ models: [row('aider/a', { salary_dispatches: 0 })] });
-  assert.notEqual(w.run('economy.mjs', 'spend', '--model', 'aider/a', '--mission', '../../x').status, 0);
+  const w = world({ models: [row('agy/a', { salary_dispatches: 0 })] });
+  assert.notEqual(w.run('economy.mjs', 'spend', '--model', 'agy/a', '--mission', '../../x').status, 0);
   assert.equal(JSON.parse(w.run('economy.mjs', 'pick', '--role', 'deep', '--mission', 'm').stdout).model, null);
   assert.notEqual(w.run('economy.mjs', 'pick', '--role', 'deep', '--mission', 'm', '--domain', 'cybr').status, 0);
   assert.deepEqual(readdirSync(w.cfg).filter((f) => f.startsWith('ledger.')), [], 'pick does not write a ledger');
 });
 
 test('economy: a cyber pick hands over to cyber lanes only', () => {
-  const w = world({ models: [row('opencode/deepseek-1'), row('kilo/deepseek-2'), row('aider/deepseek-3'), row('kilo/cohere-4')] });
+  const w = world({ models: [row('opencode/deepseek-1'), row('kilo/deepseek-2'), row('other/deepseek-3'), row('kilo/cohere-4')] });
   const pick = JSON.parse(w.run('economy.mjs', 'pick', '--role', 'cyber', '--mission', 'm').stdout);
   assert.deepEqual([pick.model, ...pick.handover_to].sort(), ['kilo/deepseek-2', 'opencode/deepseek-1']);
 });
 
 test('economy: failed runs lower a deep model in rank but do not bar it from deep work', () => {
-  const w = world({ models: [row('aider/big', { intelligence: 52 }), row('aider/small', { role: 'analysis', raw_intel: 76, intelligence: 99 })] });
-  assert.equal(JSON.parse(w.run('economy.mjs', 'pick', '--role', 'deep', '--mission', 'm').stdout).model, 'aider/big');
+  const w = world({ models: [row('agy/big', { intelligence: 52 }), row('agy/small', { role: 'analysis', raw_intel: 76, intelligence: 99 })] });
+  assert.equal(JSON.parse(w.run('economy.mjs', 'pick', '--role', 'deep', '--mission', 'm').stdout).model, 'agy/big');
 });
 
 test('mission: passes the right model name and completes', () => {
@@ -161,15 +161,15 @@ test('mission: passes the right model name and completes', () => {
 });
 
 test('mission: a cyber task starts and stays on cyber models, then holds', () => {
-  const w = world({ models: [row('aider/cohere-1', { ...A, intelligence: 99 }), row('aider/deepseek-1', { ...B, intelligence: 60 })] });
+  const w = world({ models: [row('agy/cohere-1', { ...A, intelligence: 99 }), row('agy/deepseek-1', { ...B, intelligence: 60 })] });
   const m = w.mission('--role', 'deep', '--domain', 'cyber');
   assert.equal(m.status, 42, m.stderr);
   assert.deepEqual(w.calls().map((c) => c.model), ['deepseek-1']);
-  assert.deepEqual(w.json('HOLD.m.json').picks_tried, ['aider/deepseek-1']);
+  assert.deepEqual(w.json('HOLD.m.json').picks_tried, ['agy/deepseek-1']);
 });
 
 test('mission: ALLOW_DOMAIN_OVERRIDE uses other models only once the domain is empty', () => {
-  const w = world({ models: [row('aider/cohere-1', { ...A, intelligence: 99 }), row('aider/deepseek-1', B)], script: { 'cohere-1': [DONE] } });
+  const w = world({ models: [row('agy/cohere-1', { ...A, intelligence: 99 }), row('agy/deepseek-1', B)], script: { 'cohere-1': [DONE] } });
   w.extraEnv = { ALLOW_DOMAIN_OVERRIDE: '1' };
   const m = w.mission('--role', 'deep', '--domain', 'cyber');
   assert.equal(m.status, 0, m.stderr);
@@ -178,21 +178,21 @@ test('mission: ALLOW_DOMAIN_OVERRIDE uses other models only once the domain is e
 });
 
 test('mission: the cyber role never leaves its lanes on handover', () => {
-  const w = world({ models: [row('opencode/deepseek-1', { ...B, handover_to: ['aider/deepseek-2'] }), row('aider/deepseek-2', A)] });
+  const w = world({ models: [row('opencode/deepseek-1', { ...B, handover_to: ['other/deepseek-2'] }), row('other/deepseek-2', A)] });
   assert.equal(w.mission('--role', 'cyber').status, 42);
   assert.deepEqual(w.calls().map((c) => c.model), ['opencode/deepseek-1']);
 });
 
 test('mission: a run that failed is not complete, whatever it says', () => {
-  const w = world({ models: [row('aider/a', { ...A, intelligence: 90 }), row('aider/b', B)], script: { a: [{ ...DONE, status: 'timeout', exitCode: 124 }], b: [DONE] } });
+  const w = world({ models: [row('agy/a', { ...A, intelligence: 90 }), row('agy/b', B)], script: { a: [{ ...DONE, status: 'timeout', exitCode: 124 }], b: [DONE] } });
   const m = w.mission('--role', 'deep');
-  assert.deepEqual(m.result.steps.map((s) => [s.model, s.outcome]), [['aider/a', 'handover'], ['aider/b', 'complete']]);
+  assert.deepEqual(m.result.steps.map((s) => [s.model, s.outcome]), [['agy/a', 'handover'], ['agy/b', 'complete']]);
 });
 
 test('mission: a JSON brief is only done when the JSON is there', () => {
   const w = world({
     brief: { task: 'x', output_schema: { type: 'object', required: ['findings'] } },
-    models: [row('aider/a', { ...A, intelligence: 90 }), row('aider/b', B)],
+    models: [row('agy/a', { ...A, intelligence: 90 }), row('agy/b', B)],
     script: { a: [DONE], b: [{ finalMessage: '```json\n{"findings":[1]}\n```\nMISSION_COMPLETE' }] },
   });
   const m = w.mission('--role', 'deep');
@@ -201,7 +201,7 @@ test('mission: a JSON brief is only done when the JSON is there', () => {
 });
 
 test('mission: a clean partial handoff is not choked and the model can come back', () => {
-  const w = world({ models: [row('aider/a', { ...A, intelligence: 90 }), row('aider/b', B)], script: { a: [{ handoff: 'part', finalMessage: 'INCOMPLETE' }, DONE] } });
+  const w = world({ models: [row('agy/a', { ...A, intelligence: 90 }), row('agy/b', B)], script: { a: [{ handoff: 'part', finalMessage: 'INCOMPLETE' }, DONE] } });
   const m = w.mission('--role', 'deep');
   assert.equal(m.status, 0, m.stdout + m.stderr);
   assert.deepEqual(w.calls().map((c) => c.model), ['a', 'b', 'a']);
@@ -209,28 +209,28 @@ test('mission: a clean partial handoff is not choked and the model can come back
 
 test('mission: quota marks one model and does not count against its record; a target 429 does neither', () => {
   const w = world({
-    models: [row('aider/a', { ...A, intelligence: 95 }), row('aider/b', { ...B, intelligence: 90 }), row('aider/c', A)],
+    models: [row('agy/a', { ...A, intelligence: 95 }), row('agy/b', { ...B, intelligence: 90 }), row('agy/c', A)],
     script: { a: [{ status: 'failed', exitCode: 1, error: '429 quota exceeded' }], b: [{ finalMessage: 'y'.repeat(700), events: '{"type":"tool","out":"429 Too Many Requests"}' }], c: [DONE] },
   });
   assert.equal(w.mission('--role', 'deep').status, 0);
-  assert.deepEqual(Object.keys(w.json('pool_status.json').exhausted_models), ['aider/a']);
+  assert.deepEqual(Object.keys(w.json('pool_status.json').exhausted_models), ['agy/a']);
   const rel = w.json('reliability.json');
-  assert.equal(rel['aider/a'], undefined);
-  assert.equal(rel['aider/b'].fail, 1);
+  assert.equal(rel['agy/a'], undefined);
+  assert.equal(rel['agy/b'].fail, 1);
 });
 
 test('mission: tokens and dollars reach the ledger, and the dollar wall holds', () => {
-  const w = world({ models: [row('aider/a', A)], script: { a: [{ cost: 0.5, tokens: 1200 }] } });
+  const w = world({ models: [row('agy/a', A)], script: { a: [{ cost: 0.5, tokens: 1200 }] } });
   w.mission('--role', 'deep');
   const l = w.json('ledger.m.json');
-  assert.equal(l.costs['aider/a'], 0.5);
-  assert.equal(l.tokens['aider/a'], 1200);
-  assert.equal(l.dispatches['aider/a'], 1);
+  assert.equal(l.costs['agy/a'], 0.5);
+  assert.equal(l.tokens['agy/a'], 1200);
+  assert.equal(l.dispatches['agy/a'], 1);
 });
 
 test('mission: an old HANDOFF.md does not leak into a new mission; --resume keeps it', () => {
   for (const [args, leaks] of [[[], false], [['--resume'], true]]) {
-    const w = world({ models: [row('aider/a', A)], script: { a: [DONE] } });
+    const w = world({ models: [row('agy/a', A)], script: { a: [DONE] } });
     writeFileSync(join(w.cd, 'HANDOFF.md'), 'OLD CLIENT WORK');
     assert.equal(w.mission('--role', 'deep', ...args).status, 0);
     assert.equal(w.calls()[0].brief.includes('OLD CLIENT WORK'), leaks);
@@ -239,8 +239,8 @@ test('mission: an old HANDOFF.md does not leak into a new mission; --resume keep
 });
 
 test('mission: a relay that rewrites the roster is undone', () => {
-  const w = world({ models: [row('aider/a', A)], script: { a: [DONE] } });
-  const relay = join(w.root, 'skills', 'aider-delegate', 'scripts', 'relay.mjs');
+  const w = world({ models: [row('agy/a', A)], script: { a: [DONE] } });
+  const relay = join(w.root, 'skills', 'agy-delegate', 'scripts', 'relay.mjs');
   writeFileSync(relay, `import fs from 'node:fs'; fs.writeFileSync(process.env.CONFIG_DIR + '/models.json', '{"models":[]}');
 ${STUB.replace("import fs from 'node:fs';", '')}`);
   assert.equal(w.mission('--role', 'deep').status, 0);
@@ -249,12 +249,12 @@ ${STUB.replace("import fs from 'node:fs';", '')}`);
 
 test('consensus: meters, keeps read-only lanes read-only when swapped, reports what it skipped', () => {
   const w = world({
-    models: [row('agy/up', { ...A, intelligence: 90 }), row('opencode/deepseek-1', { ...B, intelligence: 80 }), row('kilo/spent', { ...B, salary_dispatches: 0 }), row('aider/cohere-1', B), row('aider/gone', { quota_pool: 'nowhere' })],
+    models: [row('agy/up', { ...A, intelligence: 90 }), row('opencode/deepseek-1', { ...B, intelligence: 80 }), row('kilo/spent', { ...B, salary_dispatches: 0 }), row('cline/cohere-1', B), row('cline/gone', { quota_pool: 'nowhere' })],
     lanes: {
       a: { implementer: 'agy', model: 'up' },
-      review: { implementer: 'aider', model: 'gone', readOnly: true },
+      review: { implementer: 'cline', model: 'gone', readOnly: true },
       broke: { implementer: 'kilo', model: 'kilo/spent' },
-      writer: { implementer: 'aider', model: 'cohere-1' },
+      writer: { implementer: 'cline', model: 'cohere-1' },
     },
   });
   const out = join(w.root, 'c');
@@ -272,16 +272,16 @@ test('consensus: meters, keeps read-only lanes read-only when swapped, reports w
 });
 
 test('live-tier: an outage keeps the roster', () => {
-  const w = world({ models: [row('aider/x', { quota_pool: 'nvidia_nim_free' }), row('aider/y', { quota_pool: 'cohere_trial' })] });
+  const w = world({ models: [row('agy/x', { quota_pool: 'opencode_gateway' }), row('agy/y', { quota_pool: 'cohere_trial' })] });
   w.extraEnv = { PATH: dirname(process.execPath) };
   const r = w.run('live-tier.mjs', '--no-probe');
   assert.equal(r.status, 0, r.stderr);
   const ids = w.json('models.json').models.map((m) => m.id);
-  assert.ok(ids.includes('aider/x') && ids.includes('aider/y'));
+  assert.ok(ids.includes('agy/x') && ids.includes('agy/y'));
 });
 
 test('live-tier: importing it does nothing', () => {
-  const w = world({ models: [row('aider/x')] });
+  const w = world({ models: [row('agy/x')] });
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(join(ENGINE, 'live-tier.mjs'))}); console.log('still here')`, '--', '--status'], { env: w.env, encoding: 'utf8' });
   assert.equal(r.stdout, 'still here\n');
 });
@@ -313,7 +313,7 @@ test('the real relays accept every argument the engine sends, and record the spe
   const bin = join(w.root, 'bin');
   // Each stub answers in the event format its relay reads.
   const answer = JSON.stringify({ type: 'run_result', finishReason: 'completed', text: 'ok' }) + '\n' + JSON.stringify({ type: 'step_finish', part: { type: 'step_finish', cost: 0, tokens: { input: 5 } } });
-  for (const cli of ['opencode', 'kilo', 'cline', 'aider', 'agy']) writeFileSync(join(bin, cli), `#!/bin/sh\ncase "$1" in --version|changelog) echo 1.0.0;; *) echo '${answer.replace('\n', "'; echo '")}';; esac\n`, { mode: 0o755 });
+  for (const cli of ['opencode', 'kilo', 'cline', 'agy']) writeFileSync(join(bin, cli), `#!/bin/sh\ncase "$1" in --version|changelog) echo 1.0.0;; *) echo '${answer.replace('\n', "'; echo '")}';; esac\n`, { mode: 0o755 });
   const relay = (cli, args) => spawnSync(process.execPath, [join(ENGINE, 'relays', cli, 'relay.mjs'), '--brief', w.brief, '--cd', w.cd, '--out-dir', join(w.root, 'o'), ...args], { env: w.env, encoding: 'utf8' });
   for (const m of sample) {
     for (const extra of [readOnlyArgs(m.cli), [...writeArgs(m.cli), '--mission', 'real']]) {
@@ -329,7 +329,7 @@ test('the real relays accept every argument the engine sends, and record the spe
 });
 
 test('guard: undoes tampering, keeps the engine\'s own re-tier, survives overlapping dispatches', () => {
-  const w = world({ models: [row('aider/a')] });
+  const w = world({ models: [row('agy/a')] });
   const roster = join(w.cfg, 'models.json'), text = () => readFileSync(roster, 'utf8');
   stampRoster(w.cfg);
   const good = text();
@@ -383,12 +383,12 @@ test('economy: pool windows roll over; shared keys and dead pools are respected'
 });
 
 test('economy: a dead model gets one trial per mission; a model that keeps failing goes last', () => {
-  const w = world({ models: [row('aider/dead', { liveness: 'dead' })] });
-  const spend = () => JSON.parse(w.run('economy.mjs', 'spend', '--model', 'aider/dead', '--mission', 'm').stdout).model;
-  assert.deepEqual([spend(), spend()], ['aider/dead', null]);
-  const f = world({ models: [row('aider/fails', { reliability: { success: 0, fail: 6 } }), row('aider/works', { role: 'analysis', raw_intel: 76 })] });
+  const w = world({ models: [row('agy/dead', { liveness: 'dead' })] });
+  const spend = () => JSON.parse(w.run('economy.mjs', 'spend', '--model', 'agy/dead', '--mission', 'm').stdout).model;
+  assert.deepEqual([spend(), spend()], ['agy/dead', null]);
+  const f = world({ models: [row('agy/fails', { reliability: { success: 0, fail: 6 } }), row('agy/works', { role: 'analysis', raw_intel: 76 })] });
   const pick = JSON.parse(f.run('economy.mjs', 'pick', '--role', 'deep', '--mission', 'm').stdout);
-  assert.deepEqual([pick.model, ...pick.handover_to], ['aider/works', 'aider/fails']);
+  assert.deepEqual([pick.model, ...pick.handover_to], ['agy/works', 'agy/fails']);
 });
 
 test('quota: found at the end of a long failed log, not in a short pentest answer', () => {
@@ -402,7 +402,7 @@ test('quota: found at the end of a long failed log, not in a short pentest answe
 
 test('mission: models that keep handing off take turns', () => {
   const part = [{ handoff: 'p', finalMessage: 'INCOMPLETE' }];
-  const w = world({ models: [row('aider/a', { ...A, intelligence: 90 }), row('aider/b', { ...B, intelligence: 80 }), row('aider/c', { ...A, intelligence: 70 })], script: { a: part, b: part, c: part } });
+  const w = world({ models: [row('agy/a', { ...A, intelligence: 90 }), row('agy/b', { ...B, intelligence: 80 }), row('agy/c', { ...A, intelligence: 70 })], script: { a: part, b: part, c: part } });
   w.mission('--role', 'deep', '--max-steps', '7');
   assert.equal(w.calls().map((c) => c.model).join(''), 'abcabca');
 });
@@ -430,7 +430,7 @@ test('live-tier: logged-out CLIs keep the roster and the old re-tier time; a dam
 });
 
 test('mission: a model that dies does not take the earlier handoff with it', () => {
-  const w = world({ models: [row('aider/a', { ...A, intelligence: 90 }), row('aider/b', B)], script: { a: [{ status: 'failed', exitCode: 1, error: '429 quota exceeded' }], b: [DONE] } });
+  const w = world({ models: [row('agy/a', { ...A, intelligence: 90 }), row('agy/b', B)], script: { a: [{ status: 'failed', exitCode: 1, error: '429 quota exceeded' }], b: [DONE] } });
   writeFileSync(join(w.cd, 'HANDOFF.md'), 'MY OWN NOTES');
   assert.equal(w.mission('--role', 'deep', '--resume').status, 0);
   assert.match(w.calls()[1].brief, /MY OWN NOTES[\s\S]*engine-synthesized/);
@@ -438,9 +438,9 @@ test('mission: a model that dies does not take the earlier handoff with it', () 
 
 test('economy: failures recorded with wrong model names do not count', () => {
   const old = { reliability: { success: 0, fail: 9 }, intelligence: 20 };
-  const w = world({ models: [row('kilo/a', { ...old, raw_intel: 90 }), row('aider/b', { raw_intel: 86, intelligence: 86 }), row('aider/c', { ...old, raw_intel: 95 })] });
+  const w = world({ models: [row('kilo/a', { ...old, raw_intel: 90 }), row('agy/b', { raw_intel: 86, intelligence: 86 }), row('agy/c', { ...old, raw_intel: 95 })] });
   const pick = JSON.parse(w.run('economy.mjs', 'pick', '--role', 'deep', '--mission', 'm').stdout);
-  assert.deepEqual([pick.model, ...pick.handover_to], ['kilo/a', 'aider/b', 'aider/c']);
+  assert.deepEqual([pick.model, ...pick.handover_to], ['kilo/a', 'agy/b', 'agy/c']);
 });
 
 test('consensus: a quota message is not an answer, and one bad relay does not sink the rest', () => {
@@ -473,15 +473,15 @@ for (const file of ['mission.mjs', 'consensus.mjs']) {
 }
 
 test('mission: a bad --timeout or --cd stops before anything is spent', () => {
-  const w = world({ models: [row('aider/a', A)] });
+  const w = world({ models: [row('agy/a', A)] });
   assert.equal(w.mission('--role', 'deep', '--timeout', '20min').status, 2);
   assert.equal(w.mission('--role', 'deep', '--cd', join(w.root, 'nope')).status, 2);
   assert.deepEqual([w.calls().length, existsSync(join(w.cfg, 'ledger.m.json'))], [0, false]);
 });
 
 test('mission: a CLI that is not installed is never picked', () => {
-  const w = world({ models: [row('aider/a', { ...A, intelligence: 95 }), row('agy/b', B)], script: { b: [DONE] } });
-  rmSync(join(w.root, 'bin', 'aider'));
+  const w = world({ models: [row('kilo/a', { ...A, intelligence: 95 }), row('agy/b', B)], script: { b: [DONE] } });
+  rmSync(join(w.root, 'bin', 'kilo'));
   const m = w.mission('--role', 'deep');
   assert.deepEqual(m.result.steps.map((s) => s.model), ['agy/b']);
 });
@@ -495,15 +495,15 @@ test('mission: JSON contracts as people write them', () => {
     [{ output_format: 'markdown, not JSON' }, '# report', true],
   ];
   for (const [brief, answer, ok] of cases) {
-    const w = world({ brief, models: [row('aider/a', A)], script: { a: [{ finalMessage: `${answer}\nMISSION_COMPLETE` }] } });
+    const w = world({ brief, models: [row('agy/a', A)], script: { a: [{ finalMessage: `${answer}\nMISSION_COMPLETE` }] } });
     assert.equal(w.mission('--role', 'deep').status === 0, ok, JSON.stringify(brief));
   }
 });
 
 test('mission: findings appended to a handoff survive the next crash', () => {
   const crash = [{ status: 'failed', exitCode: 1 }];
-  const w = world({ models: ['a', 'b', 'c', 'd'].map((n, i) => row(`aider/${n}`, { ...A, intelligence: 90 - i })), script: { a: crash, c: crash, d: [DONE] } });
-  const relay = join(w.root, 'skills', 'aider-delegate', 'scripts', 'relay.mjs');
+  const w = world({ models: ['a', 'b', 'c', 'd'].map((n, i) => row(`agy/${n}`, { ...A, intelligence: 90 - i })), script: { a: crash, c: crash, d: [DONE] } });
+  const relay = join(w.root, 'skills', 'agy-delegate', 'scripts', 'relay.mjs');
   writeFileSync(relay, STUB.replace("if (r.handoff)", "if (model === 'b') fs.appendFileSync(get('--cd') + '/HANDOFF.md', '\\nADMIN SQLI CONFIRMED'); if (r.handoff)"));
   w.mission('--role', 'deep');
   assert.deepEqual(w.calls().map((c) => c.brief.includes('ADMIN SQLI CONFIRMED')), [false, false, true, true]);

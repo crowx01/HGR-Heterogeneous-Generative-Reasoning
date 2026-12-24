@@ -8,7 +8,7 @@ In the myth, Demeter's grief for her daughter freezes the world while Persephone
 
 HGR (Heterogeneous Generative Reasoning) is an orchestration layer. One high-capability orchestrator model (the "Harmony Master") takes a goal, splits it into subtasks, and routes each subtask to the cheapest model that can do it. It spreads work across several different coding-agent CLIs and model providers. A small economy meters spend against real provider quotas so a run cannot silently drain a shared pool. Independent subtasks can be fanned out in parallel, and critical judgments can be sent to several models to debate. The orchestrator verifies, arbitrates between answers by evidence, and synthesizes the result. The orchestrator routes and judges. It does not do the grind work itself.
 
-The current flow: pre-dispatch auto-routing (route.mjs refreshes pool_status with a 6h retier TTL), per-model liveness probing (live-tier.mjs writes liveness and lastVerified per model id into models.json), the salary+handover mission driver (mission.mjs), OS-level roster immutability (models.json is held chattr +i, lifted only by the engine's writeRoster), the critical-file guard (guard.mjs), aider shell access (--allow-shell flag, default off), and the engine-bypass mechanical gates (engine_gate.sh denies manual lane steering and roster writes; dispatch_log.sh audits each dispatch with a timestamped pool_status snapshot).
+The current flow: pre-dispatch auto-routing (route.mjs refreshes pool_status with a 6h retier TTL), per-model liveness probing (live-tier.mjs writes liveness and lastVerified per model id into models.json), the salary+handover mission driver (mission.mjs), OS-level roster immutability (models.json is held chattr +i, lifted only by the engine's writeRoster), the critical-file guard (guard.mjs), and the engine-bypass mechanical gates (engine_gate.sh denies manual lane steering and roster writes; dispatch_log.sh audits each dispatch with a timestamped pool_status snapshot).
 
 ## What it is
 
@@ -68,7 +68,7 @@ flowchart TD
     R --> TIERS
     TIERS --> P["spend<br/>counted under a lock"]
     P --> I["invoke.mjs<br/>model name each CLI accepts"]
-    I --> O["opencode"] & K["kilo"] & L["cline"] & E["aider"] & Y["agy"]
+    I --> O["opencode"] & K["kilo"] & L["cline"] & Y["agy"]
 ```
 
 ### What happens when a model stops
@@ -130,9 +130,9 @@ A pool that cannot be reached during a re-tier (no network, logged-out CLI, prov
 
 `models.json` is held immutable via `chattr +i` as a last-resort guard against accidental or malicious writes. `writeRoster` lifts the immutable bit, writes the file, and re-locks it in a `finally` block. On systems where passwordless `sudo`/`chattr` is unavailable, this degrades to a plain write. A roster inside a git checkout is never locked, because git could not update it. Only `models.json` is locked; `pool_status.json` has multiple legitimate writers and is not locked.
 
-## Aider shell access
+## Unattended runs
 
-The aider relay accepts a `--allow-shell` flag, default off. With the flag off, the relay passes `--no-suggest-shell-commands` to aider. With the flag on, aider can execute shell commands (for example, the `tb` toolbelt). `mission.mjs` passes `--allow-shell` on every aider dispatch and `--dangerously-skip-permissions` on every agy dispatch, because nobody is there to answer a prompt. `consensus.mjs` does so only with `--full-access`. The guardrail is the brief, so point a mission only at a folder and a machine you are willing to let it change.
+`mission.mjs` passes `--dangerously-skip-permissions` on every agy dispatch, because nobody is there to answer a prompt. `consensus.mjs` does so only with `--full-access`. The guardrail is the brief, so point a mission only at a folder and a machine you are willing to let it change.
 
 ## Engine-bypass gates
 
@@ -145,7 +145,7 @@ Located in `engine/hooks/`. Two shell hooks keep a cooperating model on the engi
 
 For a step-by-step setup, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
-Install Node 18+, then the CLIs you want in the fleet (opencode, aider, cline, agy, kilo). The engine reads its data from `CONFIG_DIR`. By default that is `~/.config/delegate-skills` when it holds a `models.json`, else the repo's own `engine/`. Then:
+Install Node 18+, then the CLIs you want in the fleet (opencode, cline, agy, kilo). The engine reads its data from `CONFIG_DIR`. By default that is `~/.config/delegate-skills` when it holds a `models.json`, else the repo's own `engine/`. Then:
 
 ```
 node engine/route.mjs --json                                            # best model per role
@@ -161,9 +161,6 @@ Install only the ones you plan to route to. Each is an independent implementer.
 ### opencode
 `npm i -g opencode-ai` then `opencode auth login`. Needs Node 18+.
 
-### aider
-`python -m pip install aider-chat` (or pipx). It authenticates with a provider key in the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `COHERE_API_KEY`, and so on). It can also drive a local OpenAI-compatible endpoint with `--api-base` plus a non-empty `OPENAI_API_KEY`. Several provider keys in the aider env file drive zero-dollar free lanes: OpenRouter free models, the NVIDIA NIM free dev tier (lanes aider-nim and aider-nim-code), and the SambaNova free tier (lanes aider-sn and aider-sn-code, rate limited).
-
 ### cline
 Install the Cline CLI (npm package or bundled binary), then `cline auth`. Needs Node 18+.
 
@@ -171,7 +168,7 @@ Install the Cline CLI (npm package or bundled binary), then `cline auth`. Needs 
 Install from the Antigravity CLI docs and complete first-launch auth, then verify with `agy help`. It has its own metered quota.
 
 ### kilo (Kilo Code CLI)
-Install with `npm i -g @kilocode/cli`, then `kilo auth login`. Needs Node 18+. Kilo is a fork of opencode and shares its command set. It authenticates through its own login and does not use environment API keys (only aider uses environment keys). Use its free models (for example `kilo/kilo-auto/free`); the `kilo/~...-latest` hosted aliases need paid Kilo Gateway credits.
+Install with `npm i -g @kilocode/cli`, then `kilo auth login`. Needs Node 18+. Kilo is a fork of opencode and shares its command set. It authenticates through its own login and does not use environment API keys. Use its free models (for example `kilo/kilo-auto/free`); the `kilo/~...-latest` hosted aliases need paid Kilo Gateway credits.
 
 ## Wire them to the orchestrator
 
