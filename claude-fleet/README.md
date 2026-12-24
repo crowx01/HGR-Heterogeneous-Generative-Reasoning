@@ -12,8 +12,8 @@ An Anthropic-native local proxy that lets the `/model` picker inside Claude Code
 ## Install
 
 ```bash
-git clone git@github.com:crowx01/HGR.git
-cd HGR/claude-fleet
+git clone https://github.com/crowx01/HGR-Heterogeneous-Generative-Reasoning
+cd HGR-Heterogeneous-Generative-Reasoning/claude-fleet
 ./install.sh
 ```
 
@@ -50,10 +50,14 @@ CLAUTH_PROFILE=MyProfile fleet-code
 
 - `clauth` returns 401 → `clauth login Anthropic` (and `clauth switch Anthropic`).
 - `cline` says "model not found" → `cline auth <provider>` (openrouter, deepseek, etc.) then `./install.sh --refresh-picker`.
-- `/v1/models` is empty → check each CLI is logged in, then `curl -sf -X POST http://127.0.0.1:8787/v1/models/refresh`.
+- `/v1/models` is empty → check each CLI is logged in, then `./install.sh --refresh-picker`.
 - Proxy not reachable → `systemctl --user status fleet-proxy.service` and the log at `~/.claude-fleet/fleet-proxy.log`.
 
 ## Security
+
+- The proxy listens on localhost only, refuses anything a web page could send, and requires the random token that `install.sh` writes to `~/.claude-fleet/token`. If you installed an older version, run `./install.sh` again to get the token. Other clients send it as a Bearer token or `x-api-key`.
+- `agy` runs with permissions skipped, so whoever holds the token can run commands as you.
+- The `*-mem` wrappers send your `CLAUDE.md` and memory index to the free provider you pick, and free tiers may train on what they receive. Keep client names and findings out of both, or do not use the wrappers on client work.
 
 Never commit `~/.claude-fleet/settings.json` once it contains real tokens. `.gitignore` already covers `credentials.json`, `auth.json`, `.env`, and backup files. All CLI auth lives in each CLI's own config directory and stays per-user post-install.
 ---
@@ -61,7 +65,7 @@ Never commit `~/.claude-fleet/settings.json` once it contains real tokens. `.git
 
 The proxy can hijack any `claude-*` model id and route its requests to a free fleet model instead, so a fleet model appears as a native Claude Code subagent card (model picker / Task tool model override). Claude Code still sends requests for that model id and renders the result as a subagent card, but the actual inference runs on the selected free model behind the proxy.
 
-Enable it with `./install-subagent-hijack.sh`, which prompts for the target claude slot and free model id, defaulting to `kilo~nvidia/nemotron-3-ultra-550b-a55b:free` routed to `claude-haiku-5-5`. To use a different slot pass `--target claude-sonnet-4-5` or `--target claude-haiku-5-5`. To use a different free model pass `--model kilo~meta/muse-ember-1.1:free`, or any other id from `/v1/models` that is not `claude-*`/`anthropic`.
+Enable it with `./install-subagent-hijack.sh`, which defaults to `kilo~nvidia/nemotron-3-ultra-550b-a55b:free` routed to `claude-haiku-5-5`. To use a different slot pass `--target claude-sonnet-4-5` or `--target claude-haiku-5-5`. To use a different free model pass `--model kilo~meta/muse-ember-1.1:free`, or any other id from `/v1/models` that is not `claude-*`/`anthropic`.
 
 ```bash
 ./install-subagent-hijack.sh

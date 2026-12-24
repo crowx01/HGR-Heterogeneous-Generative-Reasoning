@@ -51,6 +51,15 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Both values end up in a systemd unit through sed, so only plain model ids are accepted.
+MODEL_ID='^[A-Za-z0-9][A-Za-z0-9 ()._:@~/-]*$'
+for value in "$FLEET_HIJACK_CLAUDE" "$FLEET_HIJACK_TARGET"; do
+    if [[ ! "$value" =~ $MODEL_ID ]]; then
+        echo "Error: not a valid model id: $value" >&2
+        exit 1
+    fi
+done
+
 UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/fleet-proxy.service"
 
 if [[ ! -f "$UNIT" ]]; then
@@ -59,14 +68,14 @@ if [[ ! -f "$UNIT" ]]; then
 fi
 
 if [[ "$DISABLE" -eq 1 ]]; then
-    sed -i -E 's/^([[:space:]]*)(Environment=FLEET_HIJACK_CLAUDE=.*)/\1#\2/' "$UNIT"
-    sed -i -E 's/^([[:space:]]*)(Environment=FLEET_HIJACK_TARGET=.*)/\1#\2/' "$UNIT"
+    sed -i -E 's/^([[:space:]]*)(Environment="?FLEET_HIJACK_CLAUDE=.*)/\1#\2/' "$UNIT"
+    sed -i -E 's/^([[:space:]]*)(Environment="?FLEET_HIJACK_TARGET=.*)/\1#\2/' "$UNIT"
 else
     TMP_FILE="$(mktemp)"
     TMP_OUT="$(mktemp)"
     trap 'rm -f "$TMP_FILE" "$TMP_OUT"' EXIT
-    sed -E '/^[[:space:]]*#?[[:space:]]*Environment=FLEET_HIJACK_(CLAUDE|TARGET)=/d' "$UNIT" > "$TMP_FILE"
-    sed -E "/^\[Service\]/a Environment=FLEET_HIJACK_CLAUDE=${FLEET_HIJACK_CLAUDE}\nEnvironment=FLEET_HIJACK_TARGET=${FLEET_HIJACK_TARGET}" "$TMP_FILE" > "$TMP_OUT"
+    sed -E '/^[[:space:]]*#?[[:space:]]*Environment="?FLEET_HIJACK_(CLAUDE|TARGET)=/d' "$UNIT" > "$TMP_FILE"
+    sed -E "/^\[Service\]/a Environment=\"FLEET_HIJACK_CLAUDE=${FLEET_HIJACK_CLAUDE}\"\nEnvironment=\"FLEET_HIJACK_TARGET=${FLEET_HIJACK_TARGET}\"" "$TMP_FILE" > "$TMP_OUT"
     cat "$TMP_OUT" > "$UNIT"
     rm -f "$TMP_FILE" "$TMP_OUT"
     trap - EXIT

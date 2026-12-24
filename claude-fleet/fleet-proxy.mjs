@@ -6,6 +6,7 @@
 // Model ids are "<cli>~<model>". kilo = HTTP forward (full tools support); opencode/cline run
 // headless per request (text only, no Claude-Code tools). No deps. localhost only.
 import http from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
@@ -82,7 +83,9 @@ const splitId = (raw) => { const i = String(raw).indexOf("~"); return i < 0 ? [n
 // fix #8: forward an env allowlist so CLIs that fall back to env auth still work (future opencode/cline providers etc.)
 const ENV_ALLOW = ["PATH","HOME","LANG","LC_ALL","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","HTTPS_PROXY","HTTP_PROXY","NO_PROXY","GOOGLE_APPLICATION_CREDENTIALS","ANTHROPIC_API_KEY","OPENAI_API_KEY","NVIDIA_API_KEY","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AWS_SESSION_TOKEN","AWS_REGION","AWS_PROFILE","GEMINI_API_KEY","GROQ_API_KEY"];
 const childEnv = () => Object.fromEntries(ENV_ALLOW.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+const MAX_ARG_BYTES = 128 * 1024 - 1; // Linux limit for one argument, and these CLIs take the prompt as one
 const runCli = (bin, args) => new Promise((resolve, reject) => {
+  if (args.some((a) => Buffer.byteLength(a) > MAX_ARG_BYTES)) return reject(Object.assign(new Error(`prompt too long for ${bin}: it takes the prompt as one argument, limit 128 KB. Use a kilo~ model for long contexts.`), { status: 413 }));
   const cwd = mkdtempSync(join(tmpdir(), "fleetproxy-"));
   execFile(bin, args, { cwd, timeout: CLI_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024, env: childEnv() },
     (err, stdout, stderr) => { try { rmSync(cwd, { recursive: true, force: true }); } catch {}
@@ -209,10 +212,40 @@ function streamAnthropic(res, model, blocks, finish, usage) {
   res.end();
 }
 
+// Binding to 127.0.0.1 does not keep web pages out: any site open in a browser on this machine can
+// send requests to localhost, and agy runs with permissions skipped. Browsers always give themselves
+// away on such a request, by Origin or Sec-Fetch-Site, by a foreign Host (DNS rebinding), or by a
+// content type they may send without asking first.
+const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+// install.sh writes a random token here and into the Claude Code settings. Without it, any other
+// account on this machine could use the proxy, and with it the owner's logins.
+const TOKEN_FILE = process.env.FLEET_TOKEN_FILE || join(homedir(), ".claude-fleet", "token");
+const readToken = () => { try { return readFileSync(TOKEN_FILE, "utf8").trim(); } catch { return ""; } };
+function tokenOk(headers) {
+  const want = Buffer.from(readToken());
+  if (!want.length) return false; // no token file: closed, not open
+  const got = [headers["x-api-key"], String(headers.authorization || "").replace(/^Bearer\s+/i, "")];
+  return got.some((g) => { const b = Buffer.from(String(g || "")); return b.length === want.length && timingSafeEqual(b, want); });
+}
+
+function rejectReason({ method, headers }) {
+  if (!LOCAL_HOSTS.has(String(headers.host || "").toLowerCase())) return "unexpected Host header";
+  if (headers.origin !== undefined) return "browser requests are not accepted";
+  if (headers["sec-fetch-site"] && headers["sec-fetch-site"] !== "none") return "browser requests are not accepted";
+  const hasBody = Number(headers["content-length"]) > 0 || headers["transfer-encoding"] !== undefined;
+  if (method === "POST" && hasBody && !/^application\/json\b/i.test(headers["content-type"] || "")) return "content-type must be application/json";
+  return null;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
+    const rejected = rejectReason(req);
+    if (rejected) return sendJson(res, 403, { type: "error", error: { type: "permission_error", message: rejected } });
+    if (!["/", "/health"].includes(req.url.split("?")[0]) && !tokenOk(req.headers)) return sendJson(res, 401, { type: "error", error: { type: "authentication_error", message: "missing or wrong fleet-proxy token (run install.sh, it creates ~/.claude-fleet/token)" } });
     const url = new URL(req.url, `http://${HOST}`);
-    const readBody = async () => { let b = ""; for await (const c of req) b += c; return JSON.parse(b || "{}"); };
+    // Decode once at the end: a character split over two chunks would come out broken otherwise.
+    const readRaw = async () => { const parts = []; for await (const c of req) parts.push(c); return Buffer.concat(parts).toString("utf8"); };
+    const readBody = async () => JSON.parse((await readRaw()) || "{}");
 
     if (req.method === "GET" && url.pathname === "/v1/models") {
       const ids = await listModels();
@@ -230,10 +263,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { input_tokens: Math.ceil(chars / 4) });
     }
     if (req.method === "POST" && url.pathname === "/v1/messages") {   // Anthropic (Claude Code)
-      let raw = ""; for await (const c of req) raw += c;
+      const raw = await readRaw();
       const p = JSON.parse(raw || "{}");
       if (process.env.FLEET_HIJACK_CLAUDE && p.model === (process.env.FLEET_HIJACK_TARGET || "claude-haiku-5-5")) { console.log(`[fleet-hijack] ${p.model} -> ${process.env.FLEET_HIJACK_CLAUDE}`); p.model = process.env.FLEET_HIJACK_CLAUDE; }
-      if (!String(p.model).includes("~")) return anthropicPassthrough(res, raw, req.headers["anthropic-beta"]); // real Claude -> Anthropic (Pro)
+      if (!String(p.model).includes("~")) return await anthropicPassthrough(res, raw, req.headers["anthropic-beta"]); // real Claude -> Anthropic (Pro)
       const oaMessages = toOpenAIMessages(p.system, p.messages);
       const tools = toOpenAITools(p.tools);
       const r = await dispatch(p.model, oaMessages, tools, p.max_tokens);
@@ -250,7 +283,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/" || url.pathname === "/health") return sendJson(res, 200, { ok: true, clis: ["kilo", "opencode", "cline", "agy"] });
     sendJson(res, 404, { error: { type: "not_found", message: "not found" } });
   } catch (e) {
-    sendJson(res, 500, { type: "error", error: { type: "api_error", message: String(e.message || e) } });
+    console.error("[fleet-proxy]", e.message || e);
+    if (res.headersSent) return res.destroy(); // mid-stream: the client must see a cut, not a crash
+    sendJson(res, e.status || 500, { type: "error", error: { type: "api_error", message: String(e.message || e) } });
   }
 });
 server.listen(PORT, HOST, () => console.log(`fleet-proxy on http://${HOST}:${PORT}  (Anthropic /v1/messages + OpenAI /v1/chat/completions)`));

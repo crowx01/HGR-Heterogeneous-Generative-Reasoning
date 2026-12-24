@@ -7,7 +7,8 @@
 
 fleet_system_text() {
   local cwd="${PWD}"
-  local proj_slug="-${cwd//\//-}"
+  # Claude Code names a project folder after its path, with every other character as a dash.
+  local proj_slug="${cwd//[^a-zA-Z0-9]/-}"
   local global_claude="$HOME/.claude/CLAUDE.md"
   local project_claude="$cwd/CLAUDE.md"
   local mem_index="$HOME/.claude/projects/$proj_slug/memory/MEMORY.md"
