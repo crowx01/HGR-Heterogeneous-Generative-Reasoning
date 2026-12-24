@@ -307,6 +307,13 @@ function killChild(child, signal = "SIGTERM") {
   }
 }
 
+// The ledger CLI: beside the config data in an installed setup, else in the engine this relay ships with.
+function economyScript() {
+  const dir = process.env.CONFIG_DIR || join(process.env.HOME || "", ".config", "delegate-skills");
+  const installed = join(dir, "economy.mjs");
+  return existsSync(installed) ? installed : fileURLToPath(new URL("../../economy.mjs", import.meta.url));
+}
+
 function headerComment() {
   // The leading block comment doubles as --help text.
   const src = readFileSync(new URL(import.meta.url), "utf8");
@@ -710,11 +717,10 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
     // Best-effort ledger spend, once per successful dispatch, after result.json is written.
     if (succeeded && opts.mission && opts.model && sawTokens) {
       try {
-        const economy = `${process.env.HOME}/.config/delegate-skills/economy.mjs`;
-        const spendArgs = ["spend", "--model", opts.model, "--mission", opts.mission,
+        const spendArgs = ["spend", "--cli", IMPLEMENTER_KEY, "--model", opts.model, "--mission", opts.mission,
                            "--tokens", String(totalTokens)];
         if (sawCost) spendArgs.push("--cost", String(Number(totalCost.toFixed(6))));
-        spawnSync(process.execPath, [economy, ...spendArgs], { stdio: "ignore" });
+        spawnSync(process.execPath, [economyScript(), ...spendArgs], { stdio: "ignore" });
         result.ledgerMission = opts.mission; // summary only; not persisted to result.json
       } catch { /* ledger recording is best-effort */ }
     }

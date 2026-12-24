@@ -17,3 +17,28 @@
 - OS-level roster immutability: models.json held chattr +i; writeRoster lifts, writes, re-locks in finally. Degrades gracefully.
 - Aider shell access: --allow-shell flag (default off) on the aider relay. mission.mjs passes it on every aider dispatch.
 - Engine-bypass mechanical gates (engine/hooks/): engine_gate.sh denies manual lane steering and roster writes; dispatch_log.sh audits each dispatch with a timestamped pool_status snapshot.
+
+## 2026-12-24
+
+Dispatch
+- opencode, kilo and cline get the model name they accept (`invoke.mjs`). Before, gateway and OpenRouter models were sent without their provider, and the CLIs rejected them. Failures recorded for these CLIs before this date are ignored.
+- One ranking for pick, route, mission and consensus. The task domain now steers the choice; before, a mission picked without it and then stopped on a mismatch.
+- The cyber role stays on its lanes on handover too.
+- A clean partial handoff no longer chokes the model.
+- A run that failed or timed out is not complete, and JSON briefs are checked for their JSON.
+
+Economy
+- Daily and monthly pools are counted across missions. Tokens and cost from every run reach the ledger.
+- The file lock takes over from dead processes and never runs unlocked. Writes are atomic.
+- Quota marks always expire, and a scanned target's 429 no longer counts as one.
+
+Roster
+- An outage or a logged-out CLI no longer empties the roster. The 6h re-tier runs again (the status scan kept resetting its clock).
+- The guard protects the config directory (it was watching the work directory) and leaves the engine's own re-tier alone.
+
+claude-fleet
+- The proxy refuses requests from web pages and requires a token. Re-run `install.sh` to get one.
+- One upstream error no longer stops the proxy.
+- A re-install keeps an active subagent hijack and your own picker settings.
+
+Tests run from any checkout, with new end-to-end tests for mission, consensus, live-tier, the relays, the gate and the proxy.

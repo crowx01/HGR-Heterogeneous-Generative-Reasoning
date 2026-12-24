@@ -886,12 +886,19 @@ function main() {
   dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs);
 }
 
+// The ledger CLI: beside the config data in an installed setup, else in the engine this relay ships with.
+function economyScript() {
+  const dir = process.env.CONFIG_DIR || join(process.env.HOME || "", ".config", "delegate-skills");
+  const installed = join(dir, "economy.mjs");
+  return existsSync(installed) ? installed : fileURLToPath(new URL("../../economy.mjs", import.meta.url));
+}
+
 // Best-effort economy ledger spend record (dispatch-only: this relay captures no tokens/cost).
 // Never throws and never alters the exit code.
 function recordLedger(opts, result) {
   try {
     if (result.status !== "completed" || !opts.mission || !opts.model) return;
-    spawnSync(process.execPath, [`${process.env.HOME}/.config/delegate-skills/economy.mjs`, "spend", "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
+    spawnSync(process.execPath, [economyScript(), "spend", "--cli", IMPLEMENTER_KEY, "--model", opts.model, "--mission", opts.mission], { stdio: "ignore", timeout: 30_000 });
   } catch {}
 }
 

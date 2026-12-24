@@ -3,3 +3,13 @@
 ledger.*.json
 !engine/ledger.template.json
 .aider*
+
+# Runtime state. Mission names can be client names, so none of this belongs in a commit.
+engine/HOLD.*.json
+engine/pool_usage.json
+engine/reliability.json
+engine/models.json.sha256
+*.lock
+*.lock.break
+*.tmp
+HANDOFF*.md

@@ -1,12 +1,14 @@
 import { spawn, execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { inferPool, inferRole } from './infer.mjs';
 import { snapshotCritical } from './guard.mjs';
-import { markModelExhausted, modelExhausted } from './exhaust.mjs';
-import { withFileLock } from './lock.mjs';
-import { getDomains, domainMatches } from './economy.mjs';
+import { markModelExhausted, modelExhausted, poolUp, quotaError } from './exhaust.mjs';
+import { withFileLock, writeJsonAtomic } from './lock.mjs';
+import { getDomains, domainMatches, loadLedger, rankForRole } from './economy.mjs';
+import { CONFIG_DIR as DSK, ENGINE_DIR, SKILLS_DIR, relayPath, assertMissionName, assertDomain } from './paths.mjs';
+import { cliModel, modelArgs, readOnlyArgs, writeArgs, rosterModelFor } from './invoke.mjs';
 
 const HELP_TEXT = `
 # consensus.mjs
@@ -15,30 +17,36 @@ const HELP_TEXT = `
 # collects every relay's result.json, and writes a single combined consensus.json.
 #
 # CLI:
-#   node consensus.mjs --brief <file> --lanes <l1,l2,l3> [--cd <dir>] [--out-dir <dir>] [--timeout <dur>] [--mission <name>]
+#   node consensus.mjs --brief <file> --lanes <l1,l2,l3> [--cd <dir>] [--out-dir <dir>] [--timeout <dur>] [--mission <name>] [--domain <cyber|other|both>]
 #   --brief <file>   REQUIRED. The brief text file. Error if missing/not found.
-#   --lanes <csv>    REQUIRED. Comma-separated lane names (e.g. "crush,patch,tests"). Error if <1 lane.
+#   --lanes <csv>    REQUIRED. Comma-separated lane names (e.g. "patch,tests,fast"). Error if <1 lane.
 #   --cd <dir>       working root passed to each relay (default: process.cwd()).
 #   --out-dir <dir>  where to write consensus.json + per-lane subdirs (default: fresh dir under os.tmpdir()).
 #   --timeout <dur>  passed through to each relay as --timeout (optional; e.g. "20m").
-#   --mission <name> optional label recorded in consensus.json.
+#   --mission <name> ledger to charge the dispatches to. Without it nothing is metered.
+#   --domain <d>     drop lanes whose model does not fit this domain (default: both).
+#   --full-access    let writing lanes run commands unattended (agy, aider), as mission.mjs does.
+#                    Off by default: without it agy answers from the brief and cannot run tools.
+#
+# Every lane shares --cd. Lanes marked readOnly in config.json stay read-only; writing lanes in one
+# fan-out can overwrite each other's files.
 #   -h/--help        print this help, exit 0.
 `;
 
-const DSK = process.env.CONFIG_DIR || "/home/user/.config/delegate-skills";
 const configPath = `${DSK}/config.json`;
-const economyScript = `${DSK}/economy.mjs`;
+const economyScript = join(ENGINE_DIR, "economy.mjs");
 const modelsPath = `${DSK}/models.json`;
 
-// Map a lane (implementer + configured model) to its economy model-DB id, which is NOT a lane name.
-// Economy ids look like "<implementer>/.../<model-basename>". Fuzzy-match: same implementer prefix,
-// id ends with the lane model's last path segment. Returns null if no match (then the dispatch is
-// recorded as unmetered rather than spent).
-function economyIdFor(implementer, model, modelsDb) {
-  if (!model) return null;
-  const tail = model.split("/").pop();
-  const hit = modelsDb.find((m) => m.id && m.id.startsWith(implementer + "/") && m.id.endsWith(tail));
-  return hit ? hit.id : null;
+// Bad JSON in a config file is an error to report, not a reason to run unmetered.
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+// Relay flags for one lane. delegate-setup, when installed, resolves --lane with all its dials.
+// Without it --lane fails, so pass what config.json says.
+function laneArgs(lane, fullAccess) {
+  const write = fullAccess && !lane.readOnly ? writeArgs(lane.implementer) : [];
+  if (!lane.substituted && existsSync(join(SKILLS_DIR, "delegate-setup", "scripts", "lane.mjs"))
+      && lane.relayPath.startsWith(SKILLS_DIR)) return ["--lane", lane.lane, ...write];
+  return [...modelArgs(lane), ...(lane.readOnly ? readOnlyArgs(lane.implementer) : []), ...write];
 }
 
 // Task 4: after a lane returns, reflect its outcome in pool_status.json. A quota/429 failure marks
@@ -50,26 +58,20 @@ function recordOutcome(lane, laneOutDir, result) {
     const statusStr = (result && result.status) || "";
     const failed = statusStr === "failed" || statusStr === "no_result" || statusStr === "bad_result"
       || (result && typeof result.exitCode === "number" && result.exitCode !== 0);
-    if (!failed) return;
-    let blob = "";
-    try { blob += readFileSync(join(laneOutDir, "events.jsonl"), "utf8"); } catch {}
-    if (result) { const errStr = Array.isArray(result.error) ? result.error.join(" ") : (result.error || ""); blob += " " + (result.stderrTail || "") + " " + errStr + " " + (result.finalMessage || ""); }
-    const EXHAUST = /resource.?exhausted|exceeded your current quota|free_tier.*(limit|count).{0,20}0|insufficient_quota|quota.*exceeded/i;
-    const is429 = /\b429\b|too many requests/i.test(blob);
-    return withFileLock(`${DSK}/pool_status.json.lock`, () => {
-      const ps = JSON.parse(readFileSync(`${DSK}/pool_status.json`, "utf8"));
-      ps.pools = ps.pools || {};
-      const mdl = JSON.parse(readFileSync(`${DSK}/models.json`, "utf8")).models || [];
-      const tail = (lane.model || "").split("/").pop();
-      const cur = mdl.find((m) => m.id.startsWith(lane.implementer + "/") && m.id.endsWith(tail));
-      const pool = cur && cur.quota_pool;
-      if ((is429 || EXHAUST.test(blob)) && cur) {
-        markModelExhausted(ps, cur.id, blob);
+    let events = "";
+    try { events = readFileSync(join(laneOutDir, "events.jsonl"), "utf8"); } catch {}
+    const quota = quotaError({ ...result, _events: events }, { failed });
+    if (!failed && quota === null) return;
+    if (result && quota !== null) result.status = "quota"; // an error message is not an answer
+    withFileLock(`${DSK}/pool_status.json.lock`, () => {
+      const ps = readJson(`${DSK}/pool_status.json`);
+      if (quota !== null && lane.economyId) {
+        markModelExhausted(ps, lane.economyId, quota);
       } else {
         ps.degraded_lanes = ps.degraded_lanes || {};
         ps.degraded_lanes[lane.lane] = { reason: statusStr || "failed", implementer: lane.implementer, at: new Date().toISOString() };
       }
-      writeFileSync(`${DSK}/pool_status.json`, JSON.stringify(ps, null, 2) + "\n");
+      writeJsonAtomic(`${DSK}/pool_status.json`, ps);
     });
   } catch { /* best-effort */ }
 }
@@ -79,6 +81,7 @@ function parseArgv(argv) {
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
     if (t === "-h" || t === "--help") { a.help = true; continue; }
+    if (t === "--full-access") { a.fullAccess = true; continue; }
     if (t.startsWith("--")) { a[t.slice(2)] = argv[i + 1]; i++; }
   }
   return a;
@@ -87,9 +90,10 @@ function parseArgv(argv) {
 function parseArgs(a) {
   const parsed = {
     brief: a.brief,
-    lanes: a.lanes?.split(",").filter(Boolean),
+    lanes: [...new Set(a.lanes?.split(",").filter(Boolean))],
+    fullAccess: Boolean(a.fullAccess),
     cd: a.cd || process.cwd(),
-    outDir: a["out-dir"] || join(tmpdir(), `consensus-${Date.now()}`),
+    outDir: a["out-dir"] || mkdtempSync(join(tmpdir(), "consensus-")),
     timeout: a.timeout,
     mission: a.mission,
     domain: a.domain || 'both',
@@ -98,6 +102,9 @@ function parseArgs(a) {
   if (!parsed.brief) throw new Error("Missing required argument: --brief <file>");
   if (!existsSync(parsed.brief)) throw new Error(`brief file not found: ${parsed.brief}`);
   if (!parsed.lanes || parsed.lanes.length < 1) throw new Error("Missing required argument: --lanes <l1,l2,...>");
+
+  if (parsed.mission) assertMissionName(parsed.mission);
+  assertDomain(parsed.domain);
 
   return parsed;
 }
@@ -110,12 +117,10 @@ async function main() {
   }
   const args = parseArgs(raw);
 
-  const config = JSON.parse(readFileSync(configPath, "utf8"));
-  let modelsDb = [];
-  try {
-    const mj = JSON.parse(readFileSync(modelsPath, "utf8"));
-    modelsDb = Array.isArray(mj.models) ? mj.models : Array.isArray(mj) ? mj : Object.values(mj.models || mj);
-  } catch { /* metering is best-effort; no DB -> every dispatch recorded unmetered */ }
+  const config = readJson(configPath);
+  const modelsData = readJson(modelsPath);
+  modelsData.models = modelsData.models || [];
+  modelsData.quotas = modelsData.quotas || {};
 
   const lanes = args.lanes.map((lane) => {
     const laneConfig = config.lanes?.[lane];
@@ -123,26 +128,23 @@ async function main() {
       return { lane, status: "unknown_lane" };
     }
 
-    const relayPath = resolve(
-      "/home/user/.claude/skills", laneConfig.implementer + "-delegate", "scripts", "relay.mjs"
-    );
+    const relay = relayPath(laneConfig.implementer);
+    if (!relay) return { lane, implementer: laneConfig.implementer, status: "no_relay" };
 
-    if (!existsSync(relayPath)) {
-      return { lane, implementer: laneConfig.implementer, status: "no_relay" };
-    }
-
-    return { lane, implementer: laneConfig.implementer, relayPath, model: laneConfig.model };
+    const row = rosterModelFor(laneConfig, modelsData.models);
+    return {
+      lane, implementer: laneConfig.implementer, relayPath: relay,
+      provider: laneConfig.provider, model: laneConfig.model, readOnly: Boolean(laneConfig.readOnly),
+      economyId: row?.id ?? null,
+    };
   });
 
-  // Filter lanes by domain: drop lanes whose resolved model doesn't match the task domain.
+  // Lanes whose model does not fit the task domain are not dispatched, and the report says so.
   const taskDomain = args.domain;
-  const filteredLanes = lanes.filter(lane => {
-    if (lane.status) return true; // already errored out, keep it for reporting
-    // Look up the economy id for this lane's model to check domains
-    const economyId = economyIdFor(lane.implementer, lane.model, modelsDb);
-    const modelId = economyId || `${lane.implementer}/${lane.model}`;
-    return domainMatches(taskDomain, getDomains(modelId));
-  });
+  for (const lane of lanes) {
+    if (lane.status) continue;
+    if (!domainMatches(taskDomain, getDomains(lane.economyId || `${lane.implementer}/${lane.model}`))) lane.status = "domain_mismatch";
+  }
 
   mkdirSync(args.outDir, { recursive: true });
 
@@ -158,80 +160,74 @@ async function main() {
   // auto-substitute any lane whose pool is EXHAUSTED/DOWN with the best UP model of the same role,
   // switching relay + --model so we never dispatch into a dead pool. Best-effort; never blocks.
   try {
-    execFileSync("node", [`${DSK}/route.mjs`, "--json"], { cwd: DSK, stdio: "inherit" });
-    const ps = JSON.parse(readFileSync(`${DSK}/pool_status.json`, "utf8"));
-    const mdl = JSON.parse(readFileSync(`${DSK}/models.json`, "utf8")).models || [];
-    const up = (p) => { const s = ps.pools?.[p]?.status; return s === "UP" || s === "UP_THROTTLED"; };
-    const bestForRole = (role) => mdl
-      .filter((m) => m.role === role && up(m.quota_pool))
-      .sort((a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id))[0] || null;
-    for (const lane of filteredLanes) {
+    execFileSync("node", [join(ENGINE_DIR, "route.mjs"), "--json"], { stdio: "inherit", env: { ...process.env, CONFIG_DIR: DSK } });
+    const ps = readJson(`${DSK}/pool_status.json`);
+    const fresh = readJson(modelsPath);
+    modelsData.models = fresh.models || [];
+    const ledger = args.mission ? loadLedger(args.mission) : { dispatches: {}, chokes: [] };
+    // A substitute must not repeat a model that is already in the fan-out: two answers from one
+    // model are not a second opinion.
+    const taken = new Set(lanes.filter((l) => !l.status).map((l) => l.economyId).filter(Boolean));
+    for (const lane of lanes) {
       if (lane.status) continue;
-      // Full-path match first (avoid suffix collisions like .../gpt-oss-120b); tail-only fallback.
-      const full = String(lane.model);
-      const tail = full.split("/").pop();
-      const cur = mdl.find((m) => m.id.startsWith(lane.implementer + "/") && (m.id === lane.implementer + "/" + full || m.id.endsWith("/" + full)))
-        || mdl.find((m) => m.id.startsWith(lane.implementer + "/") && m.id.endsWith("/" + tail));
+      const cur = rosterModelFor(lane, modelsData.models);
+      lane.economyId = cur?.id ?? null;
       // cur null = config drifted from models.json: infer pool + role so we still avoid dead pools.
       const pool = cur ? cur.quota_pool : inferPool(lane.implementer, lane.model);
       const role = cur ? cur.role : inferRole(lane.lane);
       const exhausted = cur ? modelExhausted(ps, cur.id) : false;
-      if (pool && up(pool) && !exhausted) continue; // pool already usable -> leave lane as-is
-      const sub = bestForRole(role);
-      if (!sub) { console.warn(`ROUTE-NONE lane=${lane.lane} role=${role} all pools down`); continue; }
-      const subRelay = resolve("/home/user/.claude/skills", sub.cli + "-delegate", "scripts", "relay.mjs");
-      if (!existsSync(subRelay)) { console.warn(`ROUTE-SWAP skipped lane=${lane.lane}: no relay for ${sub.cli}`); continue; }
-      console.log(`ROUTE-SWAP lane=${lane.lane} pool=${pool || "?"} status=${pool ? ps.pools?.[pool]?.status : "unknown"}${cur ? "" : " (inferred)"} exhausted=${exhausted} -> ${sub.id} (role ${role})`);
-      lane.implementer = sub.cli;
-      lane.relayPath = subRelay;
-      lane.model = sub.id.replace(new RegExp("^" + sub.cli + "/"), ""); // economy id -> provider/model for --model
-      lane.substituted = true;
+      if (pool && poolUp(ps, pool) && !exhausted && cur?.liveness !== "dead") continue;
+      const sub = rankForRole(role, ledger, modelsData, { domain: taskDomain }, { poolStatus: ps, skip: taken })
+        .find((m) => m.cli !== "claude" && relayPath(m.cli));
+      if (!sub) { console.warn(`ROUTE-NONE lane=${lane.lane} role=${role}: no usable substitute`); lane.status = "no_usable_model"; continue; }
+      console.log(`ROUTE-SWAP lane=${lane.lane} pool=${pool || "?"} status=${pool ? ps.pools?.[pool]?.status : "unknown"}${cur ? "" : " (inferred)"} exhausted=${exhausted} -> ${sub.id} (role ${sub.role})`);
+      taken.add(sub.id);
+      const target = cliModel(sub);
+      Object.assign(lane, { implementer: sub.cli, relayPath: relayPath(sub.cli), provider: target.provider, model: target.model, economyId: sub.id, substituted: true });
     }
   } catch (e) {
     console.warn("router refresh/substitute failed (continuing with configured lanes):", e.message);
   }
 
-  const lanePromises = filteredLanes.map(async (lane) => {
-    if (lane.status) {
-      return lane;
-    }
+  // Before any child starts, so nothing it does can end up in the snapshot.
+  const guard = snapshotCritical(DSK);
+
+  const lanePromises = lanes.map(async (lane) => {
+    if (lane.status) return lane;
+    const { economyId } = lane;
 
     const laneOutDir = join(args.outDir, lane.lane);
     mkdirSync(laneOutDir, { recursive: true });
+    // A reused --out-dir must not answer for this run.
+    for (const f of ["result.json", "events.jsonl"]) rmSync(join(laneOutDir, f), { force: true });
 
     const relayArgs = [
       lane.relayPath,
       "--brief", args.brief,
       "--cd", args.cd,
       "--out-dir", laneOutDir,
+      ...laneArgs(lane, args.fullAccess),
     ];
+    if (args.timeout) relayArgs.push("--timeout", args.timeout);
 
-    // A substituted lane runs a different implementer's relay, so pass the model explicitly instead
-    // of --lane (which would re-resolve the original implementer's config).
-    if (lane.substituted) {
-      relayArgs.push("--model", lane.model);
-    } else {
-      relayArgs.push("--lane", lane.lane);
-    }
-
-    if (args.timeout) {
-      relayArgs.push("--timeout", args.timeout);
-    }
-
-    // Economy metering (best-effort): record the dispatch against the model's quota ledger so a
-    // consensus run can't drain a shared pool invisibly. Non-fatal — a missing id/mission just means
-    // the lane is recorded unmetered.
+    // The ledger decides: a lane over its salary or pool limit is not dispatched. A model the
+    // roster does not know, or a run without --mission, cannot be metered and is reported as such.
     let metered = false;
-    const economyId = economyIdFor(lane.implementer, lane.model, modelsDb);
+    const economy = (cmd, extra = []) => JSON.parse(execFileSync("node",
+      [economyScript, cmd, "--model", economyId, "--mission", args.mission, ...extra],
+      { encoding: "utf8", env: { ...process.env, CONFIG_DIR: DSK } }).trim().split("\n").pop());
     if (economyId && args.mission) {
       try {
-        execFileSync("node", [economyScript, "spend", "--model", economyId, "--mission", args.mission], { stdio: "ignore" });
+        if (economy("spend").model === null) return { ...lane, status: "over_budget", metered: false };
         metered = true;
-      } catch { /* model-not-found or ledger error: leave metered=false */ }
+      } catch (e) { return { ...lane, status: "ledger_error", metered: false, error: e.message }; }
     }
 
-    const child = spawn("node", relayArgs, { stdio: "inherit" });
-    await new Promise((resolve) => child.on("exit", resolve));
+    await new Promise((done) => {
+      const child = spawn("node", relayArgs, { stdio: "inherit" });
+      child.on("exit", done);
+      child.on("error", (e) => { console.warn(`WARN relay spawn error for ${lane.lane}:`, e.message); done(); });
+    });
 
     const resultPath = join(laneOutDir, "result.json");
     if (!existsSync(resultPath)) {
@@ -242,17 +238,22 @@ async function main() {
     let result;
     try {
       result = JSON.parse(readFileSync(resultPath, "utf8"));
+      if (!result || typeof result !== "object") throw new Error("result.json holds no object");
     } catch (e) {
       recordOutcome(lane, laneOutDir, { status: "bad_result" });
       return { ...lane, status: "bad_result", metered, economyId, error: String(e.message || e) };
     }
     recordOutcome(lane, laneOutDir, result);
-    return { ...lane, ...result, metered, economyId };
+    const cost = Number(result.cost) || 0, tokens = Number(result.tokens) || 0;
+    if (metered && (cost > 0 || tokens > 0)) {
+      try { economy("record", ["--cost", String(cost), "--tokens", String(tokens)]); }
+      catch (e) { console.warn(`WARN record failed for ${economyId}:`, e.message); }
+    }
+    return { ...result, ...lane, status: result.status, metered, economyId };
   });
 
-  const _g = snapshotCritical(DSK);
-  const laneResults = await Promise.all(lanePromises);
-  _g.restore();
+  let laneResults;
+  try { laneResults = await Promise.all(lanePromises); } finally { guard.restore(); }
 
   const consensus = {
     schema: "delegate-consensus.v1",
@@ -266,6 +267,7 @@ async function main() {
       model: lane.model,
       status: lane.status,
       exitCode: lane.exitCode ?? null,
+      substituted: lane.substituted ?? false,
       metered: lane.metered ?? false,
       economyId: lane.economyId ?? null,
       finalMessage: lane.finalMessage ?? null,
@@ -287,6 +289,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error("ERROR", err.message);
   process.exit(1);
 });

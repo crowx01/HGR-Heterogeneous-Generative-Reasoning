@@ -7,8 +7,9 @@
 # This makes every lane choice auditable by the user, including the one shape the
 # deny-gate can't police (a hand-passed --lanes to consensus).
 
+umask 077 # commands can name targets
 LOG="$HOME/.claude/engine_dispatch.log"
-DS="$HOME/.config/delegate-skills"
+DS="${CONFIG_DIR:-$HOME/.config/delegate-skills}"
 cmd="$(jq -r '.tool_input.command // ""' 2>/dev/null)"
 [ -z "$cmd" ] && exit 0
 

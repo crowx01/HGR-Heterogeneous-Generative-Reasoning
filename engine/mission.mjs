@@ -6,18 +6,17 @@
 //        [--cd <dir>] [--out-dir <dir>] [--max-steps <n>] [--timeout <dur>]
 import { spawn, execFileSync } from "node:child_process";
 import {
-  readFileSync, writeFileSync, mkdirSync, existsSync, statSync, copyFileSync,
+  readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, statSync, copyFileSync, renameSync, rmSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { snapshotCritical } from './guard.mjs';
-import { modelExhausted, markModelExhausted } from './exhaust.mjs';
-import { withFileLock } from './lock.mjs';
-import { getDomains, domainMatches, pickBest as economyPickBest, isCyberModel, cyberPriorityIndex } from './economy.mjs';
+import { modelExhausted, markModelExhausted, poolUp, quotaError } from './exhaust.mjs';
+import { withFileLock, writeJsonAtomic } from './lock.mjs';
+import { getDomains, rankForRole, taskFor, isEligible, isCyberModel, updateLedger, loadLedger } from './economy.mjs';
+import { CONFIG_DIR as DIR, ENGINE_DIR, relayPath, assertMissionName, assertDomain } from './paths.mjs';
+import { cliModel, modelArgs, writeArgs } from './invoke.mjs';
 
-const DIR = process.env.CONFIG_DIR || "/home/user/.config/delegate-skills";
-const SKILLS = "/home/user/.claude/skills";
-const QUOTA_RE = /resource.?exhausted|exceeded your current quota|insufficient_quota|quota.*exceeded|\b429\b|too many requests|rate.?limit|payment method is required|add (a )?payment method|no longer free|requires? (a )?paid|free-models-per-day/i;
 
 const HELP = `
 mission.mjs — sequential salary+handover mission driver.
@@ -28,12 +27,16 @@ Usage:
 
   --brief <file>    REQUIRED. Task brief (plain text OR JSON object, JSON preferred when containing output_format/output_schema).
   --role <role>     REQUIRED. Starting role: deep | analysis | code | grind | cyber (cyber = pentest lanes opencode/kilo/cline/agy, no openrouter).
+  --domain <d>      cyber | other | both. Default: the brief's domain field, then MISSION_SKILL, then both.
+  --resume          Continue from a HANDOFF.md already in --cd. Without it, that file is set aside.
   --mission <name>  REQUIRED. Ledger/mission label (ledger.<name>.json).
   --cd <dir>        Working root passed to each relay (default: cwd). HANDOFF.md lives here.
-  --out-dir <dir>   Where per-step dirs + MISSION_RESULT.json land (default: fresh tmp dir).\n  --max-steps <n>   Max sequential dispatches (default: 8).\n  --timeout <dur>   Passed through to each relay (e.g. "20m").
+  --out-dir <dir>   Where per-step dirs + MISSION_RESULT.json land (default: fresh tmp dir).
+  --max-steps <n>   Max sequential dispatches (default: 8).
+  --timeout <dur>   Passed through to each relay (e.g. "20m").
   -h, --help        Print this help, exit 0.
 
-Exit codes: 0 complete · 2 bad args · 3 none/stuck/incomplete.
+Exit codes: 0 complete · 2 bad args · 3 none/stuck/incomplete · 42 HOLD (no model fits the task domain).
 `;
 
 // -------- pure helpers --------
@@ -58,11 +61,15 @@ function recordReliability(dir, modelId, field) {
     withFileLock(join(dir, "reliability.json.lock"), () => {
       let rel = {};
       try { rel = JSON.parse(readFileSync(p, "utf8")); } catch {}
-      const r = rel[modelId] || { success: 0, fail: 0 };
+      // v2: counted after opencode, kilo and cline dispatches got correct model names. Older counts
+      // for those CLIs blame the model for a bad command line, so start again.
+      const old = rel[modelId];
+      const r = old && (old.v === 2 || /^(aider|agy)\//.test(modelId)) ? old : { success: 0, fail: 0 };
+      r.v = 2;
       r[field] = (r[field] || 0) + 1;
       if (field === "success") r.lastSuccess = new Date().toISOString();
       rel[modelId] = r;
-      writeFileSync(p, JSON.stringify(rel, null, 2) + "\n");
+      writeJsonAtomic(p, rel);
     });
   } catch (e) { console.warn("WARN recordReliability failed:", e.message); }
 }
@@ -72,14 +79,11 @@ function parseArgv(argv) {
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
     if (t === "-h" || t === "--help") { a.help = true; continue; }
+    if (t === "--resume") { a.resume = true; continue; }
     if (t === "--self-test") { a.selfTest = true; continue; }
     if (t.startsWith("--")) { a[t.slice(2)] = argv[i + 1]; i++; }
   }
   return a;
-}
-
-function stripModel(cli, id) {
-  return id.replace(new RegExp("^" + cli.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/"), "");
 }
 
 function salaryRemaining(model, ledger) {
@@ -89,21 +93,9 @@ function salaryRemaining(model, ledger) {
   return Math.max(0, salary - used);
 }
 
-function hasSalary(model, ledger) {
-  const r = salaryRemaining(model, ledger);
-  return r === "inf" || r > 0;
-}
-
 // -------- io helpers --------
 
 // Render brief content - supports both plain text and JSON briefs
-function loadLedger(mission) {
-  const l = loadJson(join(DIR, `ledger.${mission}.json`), {});
-  l.dispatches = l.dispatches || {};
-  l.chokes = l.chokes || [];
-  return l;
-}
-
 function renderBriefContent(briefPath) {
   const raw = readText(briefPath);
   if (!raw.trim()) return raw;
@@ -123,7 +115,7 @@ function renderBriefContent(briefPath) {
       });
       if (json.output_format || json.output_schema) {
         lines.push('');
-        lines.push('OUTPUT CONTRACT: respond with ONLY one JSON object matching this schema:');
+        lines.push('OUTPUT CONTRACT: your final message is ONLY one JSON value matching this schema, then the completion token on the line after it:');
         if (json.output_schema) {
           lines.push(JSON.stringify(json.output_schema, null, 2).replace(/^/gm, '  '));
         } else {
@@ -136,6 +128,61 @@ function renderBriefContent(briefPath) {
     // Not valid JSON or not an object - fall back to plain text
   }
   return raw;
+}
+
+// What a brief's output contract asks for, or null when the brief has no JSON contract.
+function outputContract(briefPath) {
+  try {
+    const b = JSON.parse(readText(briefPath));
+    if (!b || typeof b !== "object" || Array.isArray(b)) return null;
+    const schema = b.output_schema, format = String(b.output_format || "");
+    if (!schema && !/^\W*(an? |one |single )?json\b/i.test(format)) return null;
+    return {
+      array: schema?.type ? schema.type === "array" : Boolean(schema?.items) || (!schema && /\b(array|list|lines)\b/i.test(format)),
+      required: Array.isArray(schema?.required) ? schema.required : [],
+      known: Object.keys(schema?.properties || {}),
+    };
+  } catch { return null; }
+}
+
+function meetsContract(value, { array, required, known }) {
+  if (array) return Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return required.every((k) => k in value) && (required.length > 0 || !known.length || known.some((k) => k in value));
+}
+
+// The last JSON value before the completion token that meets the contract, or undefined. CLIs wrap
+// answers in fences and log lines, so if the whole text is not JSON, look at each balanced block.
+// A block that does not parse is skipped whole: a piece of a broken answer is not the answer.
+function extractJson(message, contract) {
+  const done = message.search(/(^|\n)\s*MISSION_COMPLETE\s*(\n|$)(?![\s\S]*\n\s*MISSION_COMPLETE\s*(\n|$))/);
+  const whole = (done < 0 ? message : message.slice(0, done)).trim().replace(/^```\w*\n|\n```$/g, "");
+  try { const v = JSON.parse(whole); return meetsContract(v, contract) ? v : undefined; } catch { /* mixed text */ }
+
+  const text = whole.slice(-1_000_000);
+  let found;
+  let budget = 300_000_000; // characters to look at in all: unclosed braces make this scan quadratic
+  for (let i = 0; i < text.length && budget > 0; i++) {
+    if (text[i] !== "{" && text[i] !== "[") continue;
+    let depth = 0, inString = false;
+    for (let j = i; j < text.length; j++, budget--) {
+      const c = text[j];
+      if (inString) {
+        if (c === "\\") j++;
+        else if (c === '"' || c === "\n") inString = false; // JSON strings never span lines
+      } else if (c === '"') inString = true;
+      else if (c === "{" || c === "[") depth++;
+      else if ((c === "}" || c === "]") && --depth === 0) {
+        try {
+          const v = JSON.parse(text.slice(i, j + 1));
+          if (meetsContract(v, contract)) found = v;
+        } catch { /* not JSON */ }
+        i = j;
+        break;
+      }
+    }
+  }
+  return found;
 }
 
 function readText(path) {
@@ -181,7 +228,12 @@ function synthesizeHandoff(cd, modelId, reason, result) {
     tail ? "Last output from the previous model:\n```\n" + cap(tail, 2000) + "\n```"
          : "Resume the original task.",
   ].join("\n\n");
-  writeFileSync(join(cd, "HANDOFF.md"), md + "\n");
+  // Keep what an earlier model or the user wrote: this step added nothing to it. One engine note is
+  // enough, so replace the last one.
+  const NOTE = "\n\n---\n\n# HANDOFF (engine-synthesized)";
+  const earlier = readText(join(cd, "HANDOFF.md")).split(NOTE)[0].trim();
+  const real = earlier && !earlier.startsWith("# HANDOFF (engine-synthesized)");
+  writeFileSync(join(cd, "HANDOFF.md"), (real ? `${earlier}\n\n---\n\n` : "") + md + "\n");
 }
 
 function writeResult(outDir, obj) {
@@ -191,58 +243,32 @@ function writeResult(outDir, obj) {
 
 // -------- model selection --------
 
-function upFn(poolStatus) {
-  return (poolOrModel, maybeModelId) => {
-    let pool = poolOrModel;
-    let modelId = maybeModelId;
-    if (typeof poolOrModel === 'object' && poolOrModel !== null) {
-      pool = poolOrModel.quota_pool;
-      modelId = poolOrModel.id;
-    }
-    if (modelId && poolStatus && modelExhausted(poolStatus, modelId)) return false;
-    const p = poolStatus && poolStatus.pools?.[pool];
-    if (!p) return false;
-    if (p.status === "UP" || p.status === "UP_THROTTLED") return true;
-    if ((p.status === "EXHAUSTED" || p.status === "DOWN_429") && p.reset && Date.parse(p.reset) <= Date.now()) return true;
-    return false;
-  };
+// Prohibited: the `claude` CLI lane (spends Claude Code tokens). Claude models reached via OTHER
+// CLIs (agy/antigravity, kilo gateway) are allowed fleet lanes.
+const isBanned = (m) => m.cli === "claude" || /^claude\//.test(m.id);
+
+function usable(model, sel) {
+  if (!model || isBanned(model) || sel.skip?.has(model.id)) return false;
+  if (!relayPath(model.cli)) return false; // checked before spend, so no quota goes to a CLI that cannot run
+  if (sel.role === "cyber" && !isCyberModel(model)) return false;
+  return poolUp(sel.poolStatus, model.quota_pool)
+    && isEligible(model, sel.ledger, sel.modelsData, taskFor(sel.role, sel.task), { poolStatus: sel.poolStatus });
 }
 
-function usable(model, ledger, up, poolStatus) {
-  if (!model) return false;
-  // Prohibited: the `claude` CLI lane (spends Claude Code tokens). Claude models
-  // reached via OTHER CLIs (agy/antigravity, kilo gateway) are allowed fleet lanes.
-  if (model.cli === "claude" || /^claude\//.test(model.id)) return false;
-  if (ledger.chokes.includes(model.id)) return false;
-  if (poolStatus && modelExhausted(poolStatus, model.id)) return false;
-  if (!up(model.quota_pool, model.id)) return false;
-  return hasSalary(model, ledger);
+// Best model for the role by the economy's own ranking, else any usable model. The role cyber is
+// strict: it never falls back to a lane outside opencode/kilo/cline/agy.
+function select(sel) {
+  const { role, ledger, modelsData, task, poolStatus, skip } = sel;
+  const ranked = rankForRole(role, ledger, modelsData, task, { poolStatus, skip }).filter((m) => usable(m, sel));
+  if (ranked.length || role === "cyber") return ranked[0] || null;
+  return modelsData.models.filter((m) => usable(m, sel))
+    .sort((a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id))[0] || null;
 }
 
-function pickStart(role, models, ledger, up, poolStatus) {
-  const byIntel = (a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id);
-  // cyber: lane-filtered (opencode/kilo/cline/agy, never openrouter), priority-ordered. Strict —
-  // never falls back cross-lane to aider/openrouter even when no cyber model is usable.
-  if (role === 'cyber') {
-    const cyber = models.filter((m) => isCyberModel(m) && usable(m, ledger, up, poolStatus))
-      .sort((a, b) => (cyberPriorityIndex(a) - cyberPriorityIndex(b)) || byIntel(a, b));
-    return cyber[0] || null;
-  }
-  const inRole = models.filter((m) => m.role === role && usable(m, ledger, up, poolStatus)).sort(byIntel);
-  if (inRole.length) return inRole[0];
-  const any = models.filter((m) => usable(m, ledger, up, poolStatus)).sort(byIntel);
-  return any[0] || null;
-}
-
-function nextInChain(chokedModel, chokeHandoverId, models, ledger, up, poolStatus) {
-  const byId = (id) => models.find((m) => m.id === id);
-  const cand = chokeHandoverId ? byId(chokeHandoverId) : null;
-  if (usable(cand, ledger, up, poolStatus)) return cand;
-  for (const id of chokedModel.handover_to || []) {
-    const m = byId(id);
-    if (usable(m, ledger, up, poolStatus)) return m;
-  }
-  return null;
+// The choke's own answer when it still holds, else the best model by the live ranking.
+function nextModel(chokeHandoverId, sel) {
+  const m = sel.modelsData.models.find((x) => x.id === chokeHandoverId);
+  return usable(m, sel) ? m : select(sel);
 }
 
 // -------- dispatch --------
@@ -272,33 +298,13 @@ function buildBrief(outDir, step, model, role, remaining, cd, briefPath) {
 }
 
 async function dispatch(model, attemptBrief, cd, stepDir, timeout) {
-  const relayPath = join(SKILLS, model.cli + "-delegate", "scripts", "relay.mjs");
-  if (!existsSync(relayPath)) return { status: "no_relay", relayPath };
+  const relay = relayPath(model.cli);
+  if (!relay) return { status: "no_relay" };
   mkdirSync(stepDir, { recursive: true });
-  const args = [relayPath, "--brief", attemptBrief, "--cd", cd, "--out-dir", stepDir];
-  const stripped = stripModel(model.cli, model.id);
-  if (model.cli === "cline") {
-    // cline ids encode the provider as the first segment: <provider>/<model...>, so the
-    // engine treats each cline model (gateway vs openrouter) as its own lane with its own
-    // quota. Pass both to the relay instead of defaulting to cline's last-used provider.
-    const slash = stripped.indexOf("/");
-    const provider = slash > 0 ? stripped.slice(0, slash) : "cline";
-    const mdl = slash > 0 ? stripped.slice(slash + 1) : stripped;
-    args.push("--provider", provider, "--model", mdl);
-  } else {
-    args.push("--model", stripped);
-  }
+  rmSync(join(stepDir, "result.json"), { force: true }); // a reused --out-dir must not answer for this run
+  const args = [relay, "--brief", attemptBrief, "--cd", cd, "--out-dir", stepDir, ...modelArgs(cliModel(model))];
   if (timeout) args.push("--timeout", timeout);
-  // Per-CLI flags so a headless dispatch can actually do the work it was sent to do:
-  // - agy: headless `agy --print` has no way to answer a permission prompt, so any tool
-  //   needing the "command" permission is auto-DENIED and the step silently produces no
-  //   output. A mission is an authorized dispatch, so skip the interactive gate.
-  // - aider: scope the repo-map to --cd's own subtree. Aider otherwise builds its map from
-  //   the nearest enclosing .git root, so a --cd pointed inside a larger repo (a monorepo
-  //   subdir) makes it scan thousands of unrelated files, flooding context and burning time.
-  if (model.cli === "agy") args.push("--dangerously-skip-permissions");
-  if (model.cli === "aider") args.push("--subtree-only");
-  if (model.cli === "aider") args.push("--allow-shell");
+  args.push(...writeArgs(model.cli));
   // codex defaults to workspace-write sandbox, which jails shell out of sudo/docker/apt.
   // Bring it to agy-level full shell for mission ops parity.
   if (model.cli === "codex") args.push("--sandbox", "danger-full-access", "--network-access");
@@ -313,36 +319,55 @@ async function dispatch(model, attemptBrief, cd, stepDir, timeout) {
 
   const resultPath = join(stepDir, "result.json");
   if (!existsSync(resultPath)) return { status: "no_result" };
-  const result = loadJson(resultPath, null);
-  if (!result) return { status: "bad_result" };
+  let result;
+  try { result = JSON.parse(readFileSync(resultPath, "utf8")); } catch { return { status: "bad_result" }; }
+  if (!result || typeof result !== "object") return { status: "bad_result" };
   result._events = readText(join(stepDir, "events.jsonl"));
   return result;
 }
 
-function spend(model, mission) {
-  try {
-    const out = execFileSync("node", ["economy.mjs", "spend", "--model", model.id, "--mission", mission],
-      { cwd: DIR, encoding: "utf8" });
-    try {
-      const lines = String(out).trim().split("\n").filter(Boolean);
-      const r = JSON.parse(lines[lines.length - 1]);
-      if (r && r.model === null) return false;
-    } catch { /* non-JSON output: assume spent */ }
-    return true;
-  } catch (e) { console.warn(`WARN spend failed for ${model.id}:`, e.message); return false; }
+function economy(args) {
+  const out = execFileSync("node", [join(ENGINE_DIR, "economy.mjs"), ...args], { encoding: "utf8", env: { ...process.env, CONFIG_DIR: DIR } });
+  return JSON.parse(out.trim().split("\n").pop());
 }
 
-function choke(model, mission, why) {
+function spend(model, mission) {
+  try { return economy(["spend", "--model", model.id, "--mission", mission]).model !== null; }
+  catch (e) { console.warn(`WARN spend failed for ${model.id}:`, e.message); return false; }
+}
+
+// Tokens and dollars come back with the relay's result, after the dispatch was counted.
+function recordUsage(model, mission, result) {
+  const cost = Number(result.cost ?? result.usage?.totalCost) || 0;
+  const tokens = Number(result.tokens) || 0;
+  if (!(cost > 0 || tokens > 0)) return;
+  try { economy(["record", "--model", model.id, "--mission", mission, "--cost", String(cost), "--tokens", String(Math.round(tokens))]); }
+  catch (e) { console.warn(`WARN record failed for ${model.id}:`, e.message); }
+}
+
+function choke(model, mission, why, role, domain) {
   try {
-    const out = execFileSync("node",
-      ["economy.mjs", "choke", "--model", model.id, "--mission", mission, "--why", why],
-      { cwd: DIR, encoding: "utf8" });
-    return (JSON.parse(out) || {}).handover_to || null;
+    return economy(["choke", "--model", model.id, "--mission", mission, "--why", why, "--role", role, "--domain", domain]).handover_to || null;
   } catch (e) {
     console.warn(`WARN choke failed for ${model.id}:`, e.message);
     return null;
   }
 }
+
+function hold(mission, reason, taskDomain, picked, tried) {
+  writeJsonAtomic(join(DIR, `HOLD.${mission}.json`), {
+    mission_id: mission,
+    reason,
+    picked_model: picked?.id ?? null,
+    task_domain: taskDomain,
+    model_domains: picked ? getDomains(picked.id) : [],
+    picks_tried: tried,
+  });
+  console.error(`HOLD: ${reason} task_domain=${taskDomain}`);
+  process.exit(42);
+}
+
+const isInDomain = (model, domain) => domain === "both" || getDomains(model.id).includes(domain);
 
 // -------- main --------
 
@@ -363,6 +388,7 @@ async function main() {
   if (!["deep", "analysis", "code", "grind", "cyber"].includes(role)) {
     console.error(`ERROR --role must be one of deep|analysis|code|grind|cyber (got "${role}")`); process.exit(2);
   }
+  try { assertMissionName(mission); } catch (e) { console.error(`ERROR ${e.message}`); process.exit(2); }
 
   // --- Domain inference ---
   // Explicit --domain flag takes precedence; else infer from MISSION_SKILL env against cyber_skills list; else 'both'.
@@ -383,47 +409,61 @@ async function main() {
       if (briefJson && briefJson.domain) taskDomain = briefJson.domain;
     } catch {}
   }
-  const task = { domain: taskDomain };
+  try { assertDomain(taskDomain); } catch (e) { console.error(`ERROR ${e.message}`); process.exit(2); }
+  // The role cyber implies the cyber domain unless something more specific was given.
+  taskDomain = taskFor(role, { domain: taskDomain }).domain;
+  let task = { domain: taskDomain };
+  const contract = outputContract(briefPath);
 
   const cd = a.cd || process.cwd();
-  const outDir = a["out-dir"] || join(tmpdir(), `mission-${Date.now()}`);
+  const outDir = a["out-dir"] || mkdtempSync(join(tmpdir(), "mission-"));
   const maxSteps = Number.parseInt(a["max-steps"], 10) > 0 ? Number.parseInt(a["max-steps"], 10) : 8;
   const timeout = a.timeout;
   mkdirSync(outDir, { recursive: true });
 
-  try { execFileSync("node", ["route.mjs", "--json"], { cwd: DIR, stdio: "inherit" }); }
+  try { execFileSync("node", [join(ENGINE_DIR, "route.mjs"), "--json"], { stdio: "inherit", env: { ...process.env, CONFIG_DIR: DIR } }); }
   catch (e) { console.warn("WARN route.mjs refresh failed (using stale pool_status):", e.message); }
 
-  const models = loadJson(join(DIR, "models.json"), { models: [] }).models || [];
+  const modelsData = loadJson(join(DIR, "models.json"), { models: [], quotas: {} });
+  modelsData.models = modelsData.models || [];
+  modelsData.quotas = modelsData.quotas || {};
   const poolStatus = loadJson(join(DIR, "pool_status.json"), { pools: {} });
-  const up = upFn(poolStatus);
   let ledger = loadLedger(mission);
 
-  let current = pickStart(role, models, ledger, up, poolStatus);
+  const visited = new Set();
+  const sel = (skip) => ({ role, ledger, modelsData, task, poolStatus, skip });
+  // ALLOW_DOMAIN_OVERRIDE=1 lets the mission go on with a model outside the task domain, but only
+  // once no model inside it is left.
+  const overrideDomain = () => {
+    if (taskDomain === "both" || process.env.ALLOW_DOMAIN_OVERRIDE !== "1" || task.domain === "both") return false;
+    console.error(`WARN: domain-override allowed, no ${taskDomain} model left`);
+    task = { domain: taskDomain === "cyber" ? "other" : "cyber" };
+    return true;
+  };
+
+  let current = select(sel());
+  if (!current && overrideDomain()) current = select(sel());
   if (!current) {
-    // If domain-specific and cyber pool fully exhausted, write HOLD file + exit 42
-    if (taskDomain === 'cyber') {
-      const holdFile = join(DIR, `HOLD.${mission}.json`);
-      const holdData = {
-        mission_id: mission,
-        reason: 'cyber_pool_empty',
-        picked_model: null,
-        task_domain: taskDomain,
-        model_domains: [],
-        picks_tried: []
-      };
-      writeFileSync(holdFile, JSON.stringify(holdData, null, 2) + '\n');
-      console.error('HOLD: cyber_pool_empty — no eligible cyber-capable model');
-      process.exit(42);
+    if (taskDomain !== "both") {
+      writeResult(outDir, { mission, status: "hold", role, steps: [] });
+      hold(mission, `${taskDomain}_pool_empty`, taskDomain, null, []);
     }
     console.error("MISSION-NONE all pools down");
     writeResult(outDir, { mission, status: "none", role, steps: [] });
     process.exit(3);
   }
 
+  // A HANDOFF.md left by earlier work would be fed to the first model as "continue this work".
+  const handoffPath = join(cd, "HANDOFF.md");
+  if (!a.resume && existsSync(handoffPath)) {
+    const aside = join(cd, `HANDOFF.previous-${Date.now()}.md`);
+    renameSync(handoffPath, aside);
+    console.log(`set aside an older HANDOFF.md as ${aside} (use --resume to continue from it)`);
+  }
+
   const steps = [];
   let lastHandoff = null;
-  const visited = new Set();
+  const productive = new Set(); // clean handoffs, least recent first
 
   for (let k = 1; k <= maxSteps; k++) {
     ledger = loadLedger(mission);
@@ -434,55 +474,32 @@ async function main() {
     const attemptBrief = buildBrief(outDir, k, current, role, remaining, cd, briefPath);
     const hBefore = handoffMtime(cd);
 
-    const spendOk = spend(current, mission);
-    ledger = loadLedger(mission);
-    const ineligible = !spendOk;
-
+    const ineligible = !spend(current, mission);
+    if (!ineligible && !isInDomain(current, taskDomain)) {
+      updateLedger(mission, (l) => l.handovers.push({ type: "domain_override", ts: new Date().toISOString(), model: current.id, domain: taskDomain }));
+    }
     const stepDir = join(outDir, `step-${k}-${current.cli}`);
     let result;
     if (ineligible) {
       result = { status: "ineligible", finalMessage: "" };
     } else {
-      // --- Domain tripwire: check model domains match task domain BEFORE dispatch ---
-      const modelDomains = getDomains(current.id);
-      if (taskDomain !== 'both' && !domainMatches(taskDomain, modelDomains)) {
-        if (process.env.ALLOW_DOMAIN_OVERRIDE === '1') {
-          console.error('WARN: domain-override allowed');
-          ledger.handovers = ledger.handovers || [];
-          ledger.handovers.push({ type: 'domain_override', ts: new Date().toISOString(), model: current.id, domain: taskDomain });
-          try { writeFileSync(join(DIR, `ledger.${mission}.json`), JSON.stringify(ledger, null, 2)); } catch {}
-        } else {
-          const holdFile = join(DIR, `HOLD.${mission}.json`);
-          const holdData = {
-            mission_id: mission,
-            reason: 'domain_violation',
-            picked_model: current.id,
-            task_domain: taskDomain,
-            model_domains: modelDomains,
-            picks_tried: Array.from(visited)
-          };
-          writeFileSync(holdFile, JSON.stringify(holdData, null, 2) + '\n');
-          console.error(`HOLD: domain_violation model=${current.id} task_domain=${taskDomain} model_domains=${modelDomains.join(',')}`);
-          process.exit(42);
-        }
-      }
-
-      const _g = snapshotCritical(cd);
-      result = await dispatch(current, attemptBrief, cd, stepDir, timeout);
-      _g.restore();
+      const guard = snapshotCritical(DIR);
+      try { result = await dispatch(current, attemptBrief, cd, stepDir, timeout); }
+      finally { guard.restore(); }
+      recordUsage(current, mission, result);
     }
+    ledger = loadLedger(mission);
 
     const finalMessage = result.finalMessage || "";
     const status = result.status || "";
     const exitCode = typeof result.exitCode === "number" ? result.exitCode : null;
-    const errStr = Array.isArray(result.error) ? result.error.join(" ") : (result.error || "");
-    const blob = `${result._events || ""} ${result.stderrTail || ""} ${errStr} ${finalMessage}`;
     const hAfter = handoffMtime(cd);
     const freshHandoff = hAfter > 0 && hAfter !== hBefore;
 
     const failed = status === "failed" || status === "no_result" || status === "bad_result"
       || status === "no_relay" || (exitCode !== null && exitCode !== 0);
-    const quota = QUOTA_RE.test(blob);
+    const quotaText = quotaError(result, { failed, productive: freshHandoff });
+    const quota = quotaText !== null;
     const remAfter = current.salary_dispatches === "inf" ? Infinity
       : (typeof current.salary_dispatches === "number" ? current.salary_dispatches : Infinity)
         - (ledger.dispatches?.[current.id] || 0);
@@ -492,100 +509,103 @@ async function main() {
     // A policy refusal or empty no-op "completes" with exit 0 but does no work.
     // Treat it as a handover trigger so the next CLI is tried instead of
     // re-dispatching the same refusing lane until its salary drains.
-    const refused = /\b(can('|no)?t|cannot|can ?not|unable to|won'?t|will not|not able to)\s+(fulfill|assist|help|comply|execute|run|perform|do that|provide|continue with|process)\b/i.test(finalMessage)
-      || /blocked by [^.\n]{0,30}(filter|policy|policies)|against (my|our|the)[^.\n]{0,30}(policy|policies|guidelines)|I'?m sorry,? (but )?I|as an ai\b/i.test(finalMessage);
-    const emptyNoop = !/(^|\n)\s*MISSION_COMPLETE\s*(\n|$)/.test(finalMessage) && finalMessage.trim().length === 0;
-    // Reaching here means NO MISSION_COMPLETE token (that case exits above). If the
-    // step also wrote no fresh HANDOFF.md, the model gave no progress signal — hand
-    // over to the NEXT lane instead of re-dispatching the same one until salary drains.
-    const noCompletionSignal = !freshHandoff;
+    // A fresh handoff is work done, even when its text says that something "cannot run".
+    const refused = !freshHandoff && (/\b(can('|no)?t|cannot|can ?not|unable to|won'?t|will not|not able to)\s+(fulfill|assist|help|comply|execute|run|perform|do that|provide|continue with|process)\b/i.test(finalMessage)
+      || /blocked by [^.\n]{0,30}(filter|policy|policies)|against (my|our|the)[^.\n]{0,30}(policy|policies|guidelines)|I'?m sorry,? (but )?I|as an ai\b/i.test(finalMessage));
+    const claimsDone = /(^|\n)\s*MISSION_COMPLETE\s*(\n|$)/.test(finalMessage);
+    const output = claimsDone && contract ? extractJson(finalMessage, contract) : undefined;
+    // A JSON brief is done when the JSON is there, not when the model says so.
+    const brokenContract = claimsDone && Boolean(contract) && output === undefined;
+    const emptyNoop = !claimsDone && finalMessage.trim().length === 0;
+    // Anything short of an accepted MISSION_COMPLETE hands over to the next lane.
 
     const stepRec = { step: k, model: current.id, cli: current.cli, status, exitCode };
-    if (/(^|\n)\s*MISSION_COMPLETE\s*(\n|$)/.test(finalMessage)) {
+    // A run that failed or was killed did not finish, whatever its last message says.
+    if (claimsDone && !failed && !brokenContract) {
       stepRec.outcome = "complete";
       steps.push(stepRec);
       recordReliability(DIR, current.id, "success");
       console.log(`MISSION_COMPLETE at step ${k} by ${current.id}`);
-      writeResult(outDir, { mission, status: "complete", steps, finalModel: current.id });
+      writeResult(outDir, { mission, status: "complete", steps, finalModel: current.id, ...(output !== undefined ? { output } : {}) });
       process.exit(0);
     }
 
-    if (failed || quota || budgetDone || incomplete || ineligible || exhausted || refused || emptyNoop || noCompletionSignal) {
-      const reason = ineligible ? "economy ineligible (budget/pool/cost cap)"
-        : failed ? (status || `exit ${exitCode}`)
-        : (quota || exhausted) ? "quota/429"
-        : budgetDone ? "salary exhausted"
-        : refused ? "policy refusal"
-        : emptyNoop ? "empty no-op"
-        : incomplete ? "incomplete"
-        : "no completion signal";
-      stepRec.outcome = "handover";
-      stepRec.reason = reason;
-      steps.push(stepRec);
-      // Count as a model-fault failure only when the lane itself produced nothing
-      // useful. Economy/quota reasons (429, salary, ineligible) are not the model's
-      // fault and must not penalise its reliability.
-      // A lane that wrote a FRESH HANDOFF.md (and did not refuse or no-op) advanced the
-      // mission and handed the baton cleanly — the designed INCOMPLETE behavior, NOT a
-      // fault, even though its relay exits nonzero for not fully completing. Reward it so
-      // productive partial-work lanes rank UP across re-tiers; only genuine non-producers
-      // (refusal, empty, no progress signal, or a crash with no handoff) are penalised.
-      if (freshHandoff && !refused && !emptyNoop) recordReliability(DIR, current.id, "success");
-      else if (failed || refused || emptyNoop || noCompletionSignal) recordReliability(DIR, current.id, "fail");
-      console.log(`handover from ${current.id}: ${reason}`);
+    const reason = ineligible ? "economy ineligible (budget/pool/cost cap)"
+      : brokenContract ? "output contract not met (no valid JSON of the shape asked for)"
+      : (quota || exhausted) ? "quota/429"
+      : failed ? (status || `exit ${exitCode}`)
+      : budgetDone ? "salary exhausted"
+      : refused ? "policy refusal"
+      : emptyNoop ? "empty no-op"
+      : incomplete ? "incomplete"
+      : "no completion signal";
+    stepRec.outcome = "handover";
+    stepRec.reason = reason;
+    steps.push(stepRec);
+    // Count as a model-fault failure only when the lane itself produced nothing
+    // useful. Economy/quota reasons (429, salary, ineligible) are not the model's
+    // fault and must not penalise its reliability.
+    // A lane that wrote a FRESH HANDOFF.md (and did not refuse or no-op) advanced the
+    // mission and handed the baton cleanly — the designed INCOMPLETE behavior, NOT a
+    // fault, even though its relay exits nonzero for not fully completing. Reward it so
+    // productive partial-work lanes rank UP across re-tiers; only genuine non-producers
+    // (refusal, empty, no progress signal, or a crash with no handoff) are penalised.
+    const notItsFault = ineligible || quota || exhausted || status === "no_relay" || exitCode === 127;
+    if (freshHandoff && !refused) recordReliability(DIR, current.id, "success");
+    else if (!notItsFault) recordReliability(DIR, current.id, "fail");
+    console.log(`handover from ${current.id}: ${reason}`);
 
-      // If the model left no fresh HANDOFF.md (e.g. a crash/hard-fail), synthesize one from the
-      // current worktree so the next lane continues instead of restarting blind. Never clobber a
-      // real fresh handoff the model just wrote. The archive below then captures it as step-<k>.
-      if (!freshHandoff) {
-        try { synthesizeHandoff(cd, current.id, reason, result); }
-        catch (e) { console.warn("WARN handoff synth failed:", e.message); }
-      }
-
-      if (existsSync(join(cd, "HANDOFF.md"))) {
-        try {
-          const archive = join(cd, `HANDOFF.step-${k}.md`);
-          copyFileSync(join(cd, "HANDOFF.md"), archive);
-        } catch (e) { console.warn("WARN HANDOFF.md archive failed:", e.message); }
-      }
-
-      if (quota || reason === "quota/429") {
-        try {
-          const psPath = join(DIR, "pool_status.json");
-          withFileLock(join(DIR, 'pool_status.json.lock'), () => {
-            const ps = loadJson(psPath, { pools: {} });
-            markModelExhausted(ps, current.id, blob);
-            writeFileSync(psPath, JSON.stringify(ps, null, 2) + "\n");
-          });
-          markModelExhausted(poolStatus, current.id, blob);
-        } catch (e) { console.warn("WARN failed to update pool_status on quota:", e.message); }
-      }
-
-      const chokeHandover = choke(current, mission, reason);
-      ledger = loadLedger(mission);
-      let next = nextInChain(current, chokeHandover, models, ledger, up, poolStatus);
-      // Make every CLI routable: if the predefined handover chain dead-ends or
-      // cycles back to an already-tried lane, fall back to ANY usable lane not
-      // yet visited (ranked by intelligence). Only stuck when all are exhausted.
-      if (!next || visited.has(next.id)) {
-        next = models
-          .filter((m) => !visited.has(m.id) && usable(m, ledger, up, poolStatus))
-          .sort((a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id))[0] || null;
-      }
-      lastHandoff = { from: current.id, chokeHandover, to: next ? next.id : null, reason };
-
-      if (!next) {
-        console.error("MISSION-STUCK: all usable lanes exhausted");
-        writeResult(outDir, { mission, status: "stuck", steps, lastHandoff });
-        process.exit(3);
-      }
-      current = next;
-      continue;
+    // If the model left no fresh HANDOFF.md (e.g. a crash/hard-fail), synthesize one from the
+    // current worktree so the next lane continues instead of restarting blind. Never clobber a
+    // real fresh handoff the model just wrote. The archive below then captures it as step-<k>.
+    if (!freshHandoff) {
+      try { synthesizeHandoff(cd, current.id, reason, result); }
+      catch (e) { console.warn("WARN handoff synth failed:", e.message); }
     }
 
-    stepRec.outcome = "continue";
-    steps.push(stepRec);
-    console.log(`continue with ${current.id} (salary left ${remAfter})`);
+    if (existsSync(join(cd, "HANDOFF.md"))) {
+      try {
+        const archive = join(cd, `HANDOFF.step-${k}.md`);
+        copyFileSync(join(cd, "HANDOFF.md"), archive);
+      } catch (e) { console.warn("WARN HANDOFF.md archive failed:", e.message); }
+    }
+
+    if (quota) {
+      try {
+        const psPath = join(DIR, "pool_status.json");
+        withFileLock(join(DIR, 'pool_status.json.lock'), () => {
+          const ps = loadJson(psPath, { pools: {} });
+          markModelExhausted(ps, current.id, quotaText);
+          writeJsonAtomic(psPath, ps);
+        });
+        markModelExhausted(poolStatus, current.id, quotaText);
+      } catch (e) { console.warn("WARN failed to update pool_status on quota:", e.message); }
+    }
+
+    // A clean partial handoff passes the baton without a choke, so the model can come back with
+    // the salary it has left once every other lane has had its turn.
+    const clean = freshHandoff && !quota && !refused && !ineligible && !exhausted && !brokenContract;
+    let chokeHandover = null;
+    if (clean) {
+      productive.delete(current.id);
+      productive.add(current.id);
+      updateLedger(mission, (l) => l.handovers.push({ from: current.id, to: null, why: reason, choked: false }));
+    } else {
+      chokeHandover = choke(current, mission, reason, role, task.domain);
+    }
+    ledger = loadLedger(mission);
+    let next = nextModel(chokeHandover, sel(visited))
+      || [...productive].map((id) => modelsData.models.find((m) => m.id === id)).find((m) => usable(m, sel()));
+    if (!next && overrideDomain()) next = select(sel(visited));
+    lastHandoff = { from: current.id, chokeHandover, to: next ? next.id : null, reason };
+
+    if (!next) {
+      writeResult(outDir, { mission, status: taskDomain === "both" ? "stuck" : "hold", steps, lastHandoff });
+      if (taskDomain !== "both") hold(mission, `${taskDomain}_pool_empty`, taskDomain, null, [...visited]);
+      console.error("MISSION-STUCK: all usable lanes exhausted");
+      process.exit(3);
+    }
+    current = next;
   }
 
   console.error("MISSION-INCOMPLETE: max steps");
@@ -597,31 +617,36 @@ async function main() {
 
 function selfTest() {
   const assert = (c, m) => { if (!c) { console.error("SELF-TEST FAIL:", m); process.exit(1); } };
-  assert(stripModel("aider", "aider/sambanova/DeepSeek-V3.2") === "sambanova/DeepSeek-V3.2", "stripModel aider");
-  assert(stripModel("kilo", "kilo/kilo-auto/free") === "kilo-auto/free", "stripModel kilo");
-  const led = { dispatches: { a: 1 }, chokes: ["c"] };
+  const led = { dispatches: { a: 1 }, chokes: [] };
   assert(salaryRemaining({ id: "a", salary_dispatches: 3 }, led) === 2, "salaryRemaining number");
   assert(salaryRemaining({ id: "x", salary_dispatches: "inf" }, led) === "inf", "salaryRemaining inf");
-  assert(hasSalary({ id: "a", salary_dispatches: 3 }, led) === true, "hasSalary left");
-  assert(hasSalary({ id: "a", salary_dispatches: 1 }, led) === false, "hasSalary spent");
   const models = [
     { id: "d1", role: "deep", intelligence: 90, quota_pool: "P_UP", salary_dispatches: 2, cli: "aider", handover_to: ["d2", "c1"] },
     { id: "d2", role: "deep", intelligence: 95, quota_pool: "P_DOWN", salary_dispatches: 2, cli: "aider", handover_to: [] },
     { id: "c1", role: "code", intelligence: 70, quota_pool: "P_UP", salary_dispatches: 2, cli: "kilo", handover_to: [] },
   ];
-  const ps = { pools: { P_UP: { status: "UP" }, P_DOWN: { status: "DOWN" } } };
-  const up = upFn(ps);
-  const l0 = { dispatches: {}, chokes: [] };
-  assert(pickStart("deep", models, l0, up).id === "d1", "pickStart skips down pool for lower-intel up");
-  assert(pickStart("grind", models, l0, up).id === "d1", "pickStart falls back cross-role to best up by intel");
-  assert(nextInChain(models[0], "d2", models, { dispatches: {}, chokes: ["d1"] }, up).id === "c1", "nextInChain walks past down");
+  const modelsData = { models, quotas: {} };
+  const poolStatus = { pools: { P_UP: { status: "UP" }, P_DOWN: { status: "DOWN" } } };
+  const sel = (role, extra = {}) => ({ role, modelsData, poolStatus, task: { domain: "both" }, ledger: { dispatches: {}, chokes: [] }, ...extra });
+  assert(select(sel("deep")).id === "d1", "select skips down pool for lower-intel up");
+  assert(select(sel("grind")).id === "d1", "select falls back cross-role to best up by intel");
+  assert(nextModel("d2", sel("deep", { ledger: { dispatches: {}, chokes: ["d1"] } })).id === "c1", "nextModel walks past down");
+  assert(select(sel("cyber", { modelsData: { models: [models[0]], quotas: {} } })) === null, "cyber never leaves its lanes");
   const psEx = { pools: { P_UP: { status: "UP" } }, exhausted_models: { d1: { reset: new Date(Date.now() + 3600000).toISOString(), reason: "quota" } } };
-  const upEx = upFn(psEx);
-  assert(pickStart("deep", models, l0, upEx, psEx).id === "c1", "pickStart skips exhausted d1 and falls back cross-role to c1");
-  assert(pickStart("code", models, l0, upEx, psEx).id === "c1", "pickStart picks non-exhausted sibling c1 in P_UP");
+  assert(select(sel("deep", { poolStatus: psEx })).id === "c1", "select skips exhausted d1 and falls back cross-role to c1");
+  const obj = (required, known = []) => ({ array: false, required, known }), arr = { array: true, required: [], known: [] };
+  const got = (text, c) => JSON.stringify(extractJson(text + "\nMISSION_COMPLETE", c));
+  assert(got('noise {x} [INFO] ```json\n{"a":{"b":"}"}}\n```', obj(["a"])) === '{"a":{"b":"}"}}', "extractJson finds a fenced object");
+  assert(got('{"b":1}', obj(["a"])) === undefined, "extractJson enforces required keys");
+  assert(got('Here: [{"id":1},{"id":2}]', arr) === '[{"id":1},{"id":2}]', "extractJson returns the whole array");
+  assert(got("[]", arr) === "[]", "extractJson accepts an empty array");
+  assert(got('ok {"findings":[{"id":1},{"id":2},],}', obj([], ["findings"])) === undefined, "extractJson takes no piece of a broken answer");
+  assert(got(JSON.stringify({ a: "x".repeat(2_000_000) }), obj(["a"])).length > 2_000_000, "extractJson takes a large answer");
+  assert(got("{\n".repeat(300) + '{"a":1}', obj(["a"])) === '{"a":1}', "extractJson gets past stray braces");
+  assert(got("{\n".repeat(200_000), obj([])) === undefined, "extractJson survives unclosed braces");
 
   // Test JSON brief rendering
-  const tmpDir = tmpdir();
+  const tmpDir = mkdtempSync(join(tmpdir(), "mission-selftest-"));
   const plainPath = join(tmpDir, 'plain.txt');
   writeFileSync(plainPath, 'Plain text content');
   assert(renderBriefContent(plainPath) === 'Plain text content', 'renderBriefContent plain text unchanged');

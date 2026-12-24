@@ -1,10 +1,13 @@
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-const TEST_DIR = '/tmp/economy-test';
+const TEST_DIR = mkdtempSync(join(tmpdir(), 'economy-test-'));
+const ENGINE = dirname(fileURLToPath(import.meta.url));
 const MODELS_FILE = join(TEST_DIR, 'models.json');
 const TEMPLATE_FILE = join(TEST_DIR, 'ledger.template.json');
 
@@ -37,7 +40,7 @@ const TEMPLATE = {
 };
 
 function runEconomy(args, env = {}) {
-  const result = spawnSync('node', [`${process.env.HOME}/.config/delegate-skills/economy.mjs`, ...args], {
+  const result = spawnSync('node', [join(ENGINE, 'economy.mjs'), ...args], {
     cwd: TEST_DIR,
     env: { ...process.env, MODELS_FILE, TEMPLATE_FILE, CONFIG_DIR: TEST_DIR, ...env },
     encoding: 'utf8'

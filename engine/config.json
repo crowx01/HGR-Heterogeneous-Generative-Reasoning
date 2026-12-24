@@ -89,6 +89,7 @@
       "model": "recursive/flint-v1.0:free"
     }
   },
+  "notional_cost_pools": [],
   "domain_rules": {
     "default_domain": "both",
     "cyber_patterns": [

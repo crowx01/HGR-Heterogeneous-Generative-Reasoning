@@ -1,16 +1,16 @@
 // route.mjs — pre-dispatch brain for the delegation economy.
-// Refreshes live pool status (cheap scan always; full re-tier only when >6h stale), then emits the
+// Refreshes live pool status (cheap scan always; full re-tier only when the last one is >6h old), then emits the
 // best UP model per role, or resolves a specific role/lane (auto-substituting a down lane's pool).
 // Usage: node route.mjs [--role deep|analysis|code|grind|cyber] [--lane <laneName>] [--json] [--no-refresh] [--domain <cyber|other|both>]
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { inferPool, inferRole } from './infer.mjs';
-import { modelExhausted } from './exhaust.mjs';
-import { getDomains, domainMatches, isCyberModel, cyberPriorityIndex } from './economy.mjs';
+import { modelExhausted, poolUp } from './exhaust.mjs';
+import { getDomains, domainMatches, rankForRole } from './economy.mjs';
+import { CONFIG_DIR as DIR, ENGINE_DIR, assertDomain } from './paths.mjs';
+import { rosterModelFor } from './invoke.mjs';
 
-const DIR = process.env.CONFIG_DIR || '/home/user/.config/delegate-skills';
-const REFRESH_THRESHOLD = 6 * 3600 * 1000; // 6h: full PONG re-tier only when pool_status older than this
-const ORD = { T1_deep: 0, T2_strong: 1, T3_code: 2, T4_grind: 3 };
+const REFRESH_THRESHOLD = 6 * 3600 * 1000; // 6h: full PONG re-tier only when the last re-tier is older than this
 
 function parseArgs() {
   const a = {};
@@ -26,16 +26,18 @@ function parseArgs() {
 }
 
 function refreshStatus() {
-  const p = `${DIR}/pool_status.json`;
-  let stale = !fs.existsSync(p);
-  if (!stale) {
-    try {
-      const gen = JSON.parse(fs.readFileSync(p, 'utf8')).generated;
-      stale = !gen || (Date.now() - Date.parse(gen)) > REFRESH_THRESHOLD;
-    } catch { stale = true; }
-  }
-  if (stale) { try { execFileSync('node', ['live-tier.mjs'], { cwd: DIR, stdio: 'inherit' }); } catch (e) { console.error('WARN full re-tier failed, using stale pool_status:', e.message); } }
-  try { execFileSync('node', ['live-tier.mjs', '--status'], { cwd: DIR, stdio: 'inherit' }); } catch (e) { console.error('WARN status scan failed, using stale pool_status:', e.message); }
+  // free_models.json is written by the full re-tier only. pool_status.json is also rewritten by the
+  // cheap scan below, so its timestamp would always look fresh and the re-tier would never run.
+  let stale = true;
+  try {
+    const gen = Date.parse(JSON.parse(fs.readFileSync(`${DIR}/free_models.json`, 'utf8')).generated);
+    stale = !(Date.now() - gen <= REFRESH_THRESHOLD);
+  } catch { /* missing or unreadable: re-tier */ }
+  // The engine prints to stdout; send that to stderr so this command's own output stays parseable.
+  const opts = { stdio: ['ignore', 2, 2], env: { ...process.env, CONFIG_DIR: DIR } };
+  const liveTier = `${ENGINE_DIR}/live-tier.mjs`;
+  if (stale) { try { execFileSync('node', [liveTier], opts); } catch (e) { console.error('WARN full re-tier failed, using the existing roster:', e.message); } }
+  try { execFileSync('node', [liveTier, '--status'], opts); } catch (e) { console.error('WARN status scan failed, using stale pool_status:', e.message); }
 }
 
 const readJson = (p) => {
@@ -51,29 +53,22 @@ function main() {
 
   const models = (readJson(`${DIR}/models.json`).models) || [];
   const poolStatus = readJson(`${DIR}/pool_status.json`);
-  const up = (pool) => {
-    const p = poolStatus.pools?.[pool];
-    if (!p) return false;
-    if (p.status === 'UP' || p.status === 'UP_THROTTLED') return true;
-    if ((p.status === 'EXHAUSTED' || p.status === 'DOWN_429') && p.reset && Date.parse(p.reset) <= Date.now()) return true;
-    return false;
-  };
+  const up = (pool) => poolUp(poolStatus, pool);
+  const taskDomain = assertDomain(args.domain || 'both');
 
-  const taskDomain = args.domain || 'both';
-
+  // Same ranking as `economy.mjs pick`, with an empty ledger: no mission has spent anything here.
+  const modelsData = { quotas: {}, ...readJson(`${DIR}/models.json`), models };
+  const empty = { dispatches: {}, chokes: [] };
   const bestByRole = {};
-  for (const role of ['deep', 'analysis', 'code', 'grind']) {
-    const up_models = models.filter((m) => m.role === role && up(m.quota_pool) && !modelExhausted(poolStatus, m.id) && domainMatches(taskDomain, getDomains(m.id)));
-    up_models.sort((a, b) => (b.intelligence - a.intelligence) || a.id.localeCompare(b.id));
-    bestByRole[role] = up_models[0] || null;
+  for (const role of ['deep', 'analysis', 'code', 'grind', 'cyber']) {
+    const ranked = rankForRole(role, empty, modelsData, { domain: taskDomain }, { poolStatus });
+    bestByRole[role] = (role === 'cyber' ? ranked[0] : ranked.find((m) => m.role === role)) || null;
   }
-  // cyber: lane-filtered (opencode/kilo/cline/agy, never openrouter), priority-ordered.
-  const cyber_models = models.filter((m) => isCyberModel(m) && up(m.quota_pool) && !modelExhausted(poolStatus, m.id) && domainMatches(taskDomain, getDomains(m.id)));
-  cyber_models.sort((a, b) => (cyberPriorityIndex(a) - cyberPriorityIndex(b)) || (b.intelligence - a.intelligence) || a.id.localeCompare(b.id));
-  bestByRole.cyber = cyber_models[0] || null;
 
   if (args.role) {
-    console.log(bestByRole[args.role]?.id || '');
+    if (!(args.role in bestByRole)) { console.error(`unknown role ${args.role}: use ${Object.keys(bestByRole).join('|')}`); process.exit(2); }
+    if (!bestByRole[args.role]) { console.error(`ROUTE-NONE role=${args.role} no usable model`); process.exit(3); }
+    console.log(bestByRole[args.role].id);
     return;
   }
 
@@ -81,17 +76,13 @@ function main() {
     const config = readJson(`${DIR}/config.json`);
     const lc = config.lanes?.[args.lane];
     if (!lc) { console.error(`lane ${args.lane} not found in config.json`); process.exit(1); }
-    // Match on the FULL configured model path (not just the last segment) so two models sharing a
-    // suffix (e.g. sambanova/gpt-oss-120b vs cloudflare/.../gpt-oss-120b) don't collide; tail-only fallback.
-    const full = String(lc.model);
-    const tail = full.split('/').pop();
-    const cur = models.find((m) => m.id.startsWith(lc.implementer + '/') && (m.id === lc.implementer + '/' + full || m.id.endsWith('/' + full)))
-      || models.find((m) => m.id.startsWith(lc.implementer + '/') && m.id.endsWith('/' + tail));
+    const cur = rosterModelFor(lc, models);
     // cur may be null when config.json has drifted from a re-tiered models.json: infer pool + role.
     const pool = cur ? cur.quota_pool : inferPool(lc.implementer, lc.model);
     const role = cur ? cur.role : inferRole(args.lane);
     const isExhausted = cur ? modelExhausted(poolStatus, cur.id) : modelExhausted(poolStatus, `${lc.implementer}/${lc.model}`);
-    if (pool && up(pool) && !isExhausted) { console.log(cur ? cur.id : `${lc.implementer}/${lc.model}`); return; }
+    const fits = domainMatches(taskDomain, getDomains(cur ? cur.id : `${lc.implementer}/${lc.model}`));
+    if (pool && up(pool) && !isExhausted && cur?.liveness !== 'dead' && fits) { console.log(cur ? cur.id : `${lc.implementer}/${lc.model}`); return; }
     const sub = bestByRole[role] || bestByRole.deep;
     if (!sub) { console.error(`ROUTE-NONE role=${role} all pools down`); process.exit(3); }
     console.error(`ROUTE-SWAP lane=${args.lane} pool=${pool || '?'} status=${pool ? poolStatus.pools?.[pool]?.status : 'unknown'}${cur ? '' : ' (inferred)'} -> ${sub.id} (role ${role})`);
@@ -105,4 +96,4 @@ function main() {
   if (!out.deep && !out.analysis && !out.code && !out.grind && !out.cyber) process.exit(3);
 }
 
-main();
+try { main(); } catch (e) { console.error('ERROR: ' + e.message); process.exit(1); }

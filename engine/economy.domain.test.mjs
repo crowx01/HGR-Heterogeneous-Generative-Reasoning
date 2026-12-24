@@ -1,13 +1,13 @@
 // economy.domain.test.mjs — Domain routing tests for the delegation economy.
-// 8 required test cases for the domain split feature.
+// The override and HOLD paths are covered end to end in mission.test.mjs.
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
-const SCRATCH = '/tmp/claude-1000/-home-user-project/9d27e49e-f12b-40d6-8a53-21233601b97a/scratchpad/domsplit/scratch-engine';
-const TEST_DIR = '/tmp/economy-domain-test';
+const TEST_DIR = mkdtempSync(join(tmpdir(), 'economy-domain-test-'));
 const MODELS_FILE = join(TEST_DIR, 'models.json');
 const TEMPLATE_FILE = join(TEST_DIR, 'ledger.template.json');
 const CONFIG_FILE = join(TEST_DIR, 'config.json');
@@ -71,7 +71,7 @@ function teardown() {
   if (existsSync(TEST_DIR)) rmSync(TEST_DIR, { recursive: true, force: true });
 }
 
-// Import economy.mjs from scratch-engine with test env
+// Import economy.mjs with the test env
 process.env.CONFIG_DIR = TEST_DIR;
 process.env.MODELS_FILE = MODELS_FILE;
 process.env.TEMPLATE_FILE = TEMPLATE_FILE;
@@ -81,7 +81,7 @@ const _origExit = process.exit;
 const _origErr = console.error;
 process.exit = () => {};
 console.error = () => {};
-const econ = await import(join(SCRATCH, 'economy.mjs'));
+const econ = await import('./economy.mjs');
 console.error = _origErr;
 process.exit = _origExit;
 
@@ -166,38 +166,5 @@ describe('Domain routing', () => {
     // With task domain=both, should also be eligible
     const resultBoth = isEligible(model, ledger, TEST_MODELS, { domain: 'both' });
     strictEqual(resultBoth, true, 'isEligible with domain=both should be eligible for all models');
-  });
-
-  // Test 8: mission.mjs with ALLOW_DOMAIN_OVERRIDE=1 does not exit 42 on mismatch
-  // We test this by verifying the domainMatches function logic + the override env behavior.
-  // Since mission.mjs main() needs relay infrastructure, we test the domain logic functions directly.
-  test('8: ALLOW_DOMAIN_OVERRIDE=1 behavior - domain override logic', () => {
-    // The tripwire logic in mission.mjs checks:
-    //   if getDomains(model) doesn't satisfy task.domain:
-    //     if ALLOW_DOMAIN_OVERRIDE=1 -> warn + continue (no exit 42)
-    //     else -> write HOLD + exit 42
-    //
-    // We verify the building blocks:
-    // a) domainMatches correctly identifies mismatches
-    const cohereDomains = getDomains('opencode/cohere/command-r');
-    strictEqual(domainMatches('cyber', cohereDomains), false, 'cohere should not match cyber');
-    strictEqual(domainMatches('both', cohereDomains), true, 'both always matches');
-    strictEqual(domainMatches('other', cohereDomains), true, 'cohere should match other');
-
-    // b) With ALLOW_DOMAIN_OVERRIDE=1, the code path logs warning and continues
-    //    (no exit 42). We verify this by checking that the env gate works.
-    const origEnv = process.env.ALLOW_DOMAIN_OVERRIDE;
-    process.env.ALLOW_DOMAIN_OVERRIDE = '1';
-    // The override simply means: don't exit 42. The function getDomains/domainMatches
-    // still returns the mismatch; the decision to proceed is in mission.mjs.
-    // Simulate: model mismatches but override is set
-    const mismatch = !domainMatches('cyber', cohereDomains);
-    const overrideAllowed = process.env.ALLOW_DOMAIN_OVERRIDE === '1';
-    ok(mismatch, 'there is a domain mismatch');
-    ok(overrideAllowed, 'override is allowed');
-    // In mission.mjs, this combination logs WARN and continues (no exit 42)
-    // We trust the code path since we verified the primitives.
-    if (origEnv === undefined) delete process.env.ALLOW_DOMAIN_OVERRIDE;
-    else process.env.ALLOW_DOMAIN_OVERRIDE = origEnv;
   });
 });
