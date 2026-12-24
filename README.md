@@ -59,13 +59,13 @@ How a subtask finds its model, and what happens when that model stops. `mission.
 flowchart TD
     BRIEF(["Subtask brief: role + domain"]):::goal --> TTL{{"Last re-tier over 6h ago?"}}:::live
 
-    subgraph ROSTER["1. Who is alive&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+    subgraph ROSTER["1. Who is alive"]
         TTL -- yes --> RETIER["live-tier.mjs<br/>probe models, rebuild roster and tiers"]:::live
         TTL -- no --> STATUS["live-tier.mjs --status<br/>quick pool check"]:::live
         RETIER --> STATUS
     end
 
-    subgraph ECON["2. Who may work&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+    subgraph ECON["2. Who may work"]
         STATUS --> GATE{{"Eligible?"}}:::gate
         GATE -- "pool down, model dead or spent,<br/>over its salary, wrong domain" --> SKIP["Skipped"]:::stop
         GATE -- yes --> RANK["Rank by capability and track record,<br/>free first"]:::gate
@@ -73,7 +73,7 @@ flowchart TD
         CHAIN --> SPEND["Spend, counted under a lock"]:::gate
     end
 
-    subgraph RUN["3. The work&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+    subgraph RUN["3. The work"]
         SPEND --> INVOKE["invoke.mjs<br/>the model name each CLI accepts"]:::work
         INVOKE --> OC["opencode"]:::cli & KI["kilo"]:::cli & CL["cline"]:::cli & AG["agy"]:::cli
         OC & KI & CL & AG --> END{{"How did it end?"}}:::work
@@ -81,7 +81,7 @@ flowchart TD
 
     END -- "MISSION_COMPLETE, exit 0,<br/>JSON contract met" --> DONE(["Done"]):::done
 
-    subgraph RETURN["4. The descent and the return&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+    subgraph RETURN["4. The descent and the return"]
         END -- "quota error" --> SPENT["Marked spent until its reset"]:::stop
         END -- "crash, refusal, timeout" --> FAULT["Counts against its track record"]:::stop
         END -- "not done, left a handoff" --> BATON["HANDOFF.md<br/>by the model, or rebuilt from git"]:::work
@@ -116,7 +116,7 @@ flowchart TD
     ORCH -- "ordinary subtask" --> SOLO["mission.mjs<br/>one model at a time, as above"]:::work
     ORCH -- "the answer must be right" --> CONS["consensus.mjs<br/>one brief, N lanes"]:::work
 
-    subgraph FAN["Lanes in parallel, each on a different model&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+    subgraph FAN["Lanes in parallel, each on a different model"]
         CONS --> ALIVE{{"Lane alive?"}}:::live
         ALIVE -- no --> SWAP["Swap in a model<br/>no other lane uses"]:::live
         ALIVE -- yes --> PAY{{"Within salary<br/>and pool limit?"}}:::gate
@@ -129,7 +129,7 @@ flowchart TD
     M1 & M2 & M3 -. "tokens and cost" .-> LEDGER[("Salary ledger")]:::gate
     OUT --> JSON
 
-    subgraph COURT["Judgment&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+    subgraph COURT["Judgment"]
         JSON --> AGREE{{"Do they agree?"}}:::goal
         AGREE -- no --> DEBATE["Debate<br/>each argues its case and<br/>the best case against it"]:::work
         AGREE -- yes --> JUDGE["Orchestrator judges<br/>the evidence, not the votes"]:::goal
