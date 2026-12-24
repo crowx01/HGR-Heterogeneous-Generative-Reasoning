@@ -55,38 +55,39 @@ The colors match the picture above: dark green for work, gold outline for the ec
 How a subtask finds its model, and what happens when that model stops. `mission.mjs`, `route.mjs`, `economy.mjs pick` and the substitutions in `consensus.mjs` all use the same ranking, so they agree on what is usable.
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340, "rankSpacing": 30, "nodeSpacing": 30, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TD
-    BRIEF(["Subtask brief: role + domain"]):::goal --> TTL{"Last re-tier over 6h ago?"}:::live
+    BRIEF(["Subtask brief: role + domain"]):::goal --> TTL{{"Last re-tier over 6h ago?"}}:::live
 
-    subgraph ROSTER["1. Who is alive"]
+    subgraph ROSTER["1. Who is alive&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
         TTL -- yes --> RETIER["live-tier.mjs<br/>probe models, rebuild roster and tiers"]:::live
         TTL -- no --> STATUS["live-tier.mjs --status<br/>quick pool check"]:::live
         RETIER --> STATUS
     end
 
-    subgraph ECON["2. Who may work"]
-        STATUS --> GATE{"Eligible?"}:::gate
+    subgraph ECON["2. Who may work&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+        STATUS --> GATE{{"Eligible?"}}:::gate
         GATE -- "pool down, model dead or spent,<br/>over its salary, wrong domain" --> SKIP["Skipped"]:::stop
         GATE -- yes --> RANK["Rank by capability and track record,<br/>free first"]:::gate
         RANK --> CHAIN["Role chain, walked down<br/>T1 deep, T2 analysis, T3 code, T4 grind"]:::gate
         CHAIN --> SPEND["Spend, counted under a lock"]:::gate
     end
 
-    subgraph RUN["3. The work"]
+    subgraph RUN["3. The work&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
         SPEND --> INVOKE["invoke.mjs<br/>the model name each CLI accepts"]:::work
         INVOKE --> OC["opencode"]:::cli & KI["kilo"]:::cli & CL["cline"]:::cli & AG["agy"]:::cli
-        OC & KI & CL & AG --> END{"How did it end?"}:::work
+        OC & KI & CL & AG --> END{{"How did it end?"}}:::work
     end
 
     END -- "MISSION_COMPLETE, exit 0,<br/>JSON contract met" --> DONE(["Done"]):::done
 
-    subgraph RETURN["4. The descent and the return"]
+    subgraph RETURN["4. The descent and the return&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
         END -- "quota error" --> SPENT["Marked spent until its reset"]:::stop
         END -- "crash, refusal, timeout" --> FAULT["Counts against its track record"]:::stop
         END -- "not done, left a handoff" --> BATON["HANDOFF.md<br/>by the model, or rebuilt from git"]:::work
         SPENT & FAULT --> CHOKE["Choked for this mission"]:::stop
         CHOKE --> BATON
-        BATON --> NEXT{"Next usable model?"}:::gate
+        BATON --> NEXT{{"Next usable model?"}}:::gate
         NEXT -- "none fits the domain" --> HOLD(["HOLD, exit 42: a person decides"]):::stop
         NEXT -- "none, or out of steps" --> STUCK(["Stuck, exit 3"]):::stop
     end
@@ -109,15 +110,16 @@ flowchart TD
 ### One goal, many models: fan-out and debate
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340, "rankSpacing": 30, "nodeSpacing": 30, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TD
     GOAL(["Goal"]):::goal --> ORCH["Orchestrator<br/>splits it into subtasks"]:::goal
     ORCH -- "ordinary subtask" --> SOLO["mission.mjs<br/>one model at a time, as above"]:::work
     ORCH -- "the answer must be right" --> CONS["consensus.mjs<br/>one brief, N lanes"]:::work
 
-    subgraph FAN["Lanes in parallel, each on a different model"]
-        CONS --> ALIVE{"Lane alive?"}:::live
+    subgraph FAN["Lanes in parallel, each on a different model&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+        CONS --> ALIVE{{"Lane alive?"}}:::live
         ALIVE -- no --> SWAP["Swap in a model<br/>no other lane uses"]:::live
-        ALIVE -- yes --> PAY{"Within salary<br/>and pool limit?"}:::gate
+        ALIVE -- yes --> PAY{{"Within salary<br/>and pool limit?"}}:::gate
         SWAP --> PAY
         PAY -- no --> OUT["Not dispatched,<br/>reason written down"]:::stop
         PAY -- yes --> M1["Model A"]:::cli & M2["Model B"]:::cli & M3["Model C"]:::cli
@@ -127,14 +129,14 @@ flowchart TD
     M1 & M2 & M3 -. "tokens and cost" .-> LEDGER[("Salary ledger")]:::gate
     OUT --> JSON
 
-    subgraph COURT["Judgment"]
-        JSON --> AGREE{"Do they agree?"}:::goal
+    subgraph COURT["Judgment&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;"]
+        JSON --> AGREE{{"Do they agree?"}}:::goal
         AGREE -- no --> DEBATE["Debate<br/>each argues its case and<br/>the best case against it"]:::work
         AGREE -- yes --> JUDGE["Orchestrator judges<br/>the evidence, not the votes"]:::goal
         DEBATE --> JUDGE
     end
 
-    SOLO --> VERIFY{"Verified?"}:::live
+    SOLO --> VERIFY{{"Verified?"}}:::live
     JUDGE --> VERIFY
     VERIFY -- "no, send it back" --> ORCH
     VERIFY -- yes --> FINAL(["Deliverable"]):::done
