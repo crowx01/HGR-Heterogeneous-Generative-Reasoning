@@ -8,7 +8,7 @@
 >
 > They waited for him to curse her name. He only ever said it softly, the way you carry a flame through wind. Somewhere it is spring, he told them, and she is standing in it. Let it be long. Let the ground be kind to her feet. Let her never know how dark it got here.
 >
-> He loves her still. It is the one thing the winter could not kill.
+> Under the snow, one seed is still warm.
 
 <p align="center"><em>When Persephone rises, the dead ground turns green again.</em></p>
 
