@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hgr-logo.svg" width="760" alt="HGR - Heterogeneous Generative Reasoning. Persephone in profile, crowned with narcissus, an opened pomegranate beside her.">
+  <img src="assets/hgr-logo.svg" width="760" alt="HGR - Heterogeneous Generative Reasoning. A pomegranate whose seeds form a network, with one lit route running through it.">
 </p>
 
 <p align="center"><em>When Persephone rises, the dead ground turns green again.</em></p>
@@ -22,7 +22,7 @@ Different models have different costs, capabilities, and quotas. Like the season
 
 HGR takes its name and its mark from the myth. Persephone spends part of the year in the underworld, where nothing grows, and part above, where everything does. The system lives the same cycle. A model pool falls dormant when its quota is spent or a provider rate-limits it, which is Persephone's descent. The orchestrator is the return: it reroutes a choked model to the next in its chain, wakes a different provider, and keeps the task moving so nothing that looked dead stays dead.
 
-In the mark she stands between the two worlds. The front of her crown is in flower: narcissus, the bloom she was reaching for when the ground opened, and the red blossom of the pomegranate. The back of it has already withered, and its leaves are falling behind her. Beside her lies the opened pomegranate, whose seeds bind her to go back.
+The mark is the pomegranate, the fruit that ties her to both worlds. Its seeds are the models, joined into one network. The gold line is a single task finding its way through them: when one seed goes dark, the route bends to the next. The leaves at the top are the return, and the seeds that fall away below are the descent.
 
 The mark carries one idea above all: something that once felt lifeless can become meaningful again. Each part of the system maps to a part of the myth:
 
@@ -37,8 +37,10 @@ The mark carries one idea above all: something that once felt lifeless can becom
 
 ## The cycle (architecture)
 
+### One goal, many models
+
 <p align="center">
-  <img src="docs/flowchart.svg" width="860" alt="HGR orchestration flow">
+  <img src="docs/debate-flow.svg" width="900" alt="The orchestrator splits a goal into subtasks. Ordinary ones go to mission.mjs, one model at a time. Those that must be right go to consensus.mjs, which fans out to several models, compares their answers, debates and judges. Everything is verified before it ships.">
 </p>
 
 1. The orchestrator takes a goal and decomposes it into subtasks, each with its own input/output contract and a cold, self-contained prompt.
@@ -48,109 +50,13 @@ The mark carries one idea above all: something that once felt lifeless can becom
 5. The verifier (a cheap budget subagent) checks that each subtask produced its contracted output.
 6. The orchestrator arbitrates between answers by evidence, not vote count, and synthesizes the result.
 
-The colors match the picture above: dark green for work, gold outline for the economy, blue for liveness, red for a stop, and light green for a finished result.
-
 ### One subtask, from brief to result
 
-How a subtask finds its model, and what happens when that model stops. `mission.mjs`, `route.mjs`, `economy.mjs pick` and the substitutions in `consensus.mjs` all use the same ranking, so they agree on what is usable.
+<p align="center">
+  <img src="docs/subtask-flow.svg" width="900" alt="A subtask passes a liveness check, an eligibility and ranking step, runs on one CLI, and either finishes or hands over to the next usable model.">
+</p>
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 340, "rankSpacing": 30, "nodeSpacing": 30, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart TD
-    BRIEF(["Subtask brief: role + domain"]):::goal --> TTL{{"Last re-tier over 6h ago?"}}:::live
-
-    subgraph ROSTER["1. Who is alive"]
-        TTL -- yes --> RETIER["live-tier.mjs<br/>probe models, rebuild roster and tiers"]:::live
-        TTL -- no --> STATUS["live-tier.mjs --status<br/>quick pool check"]:::live
-        RETIER --> STATUS
-    end
-
-    subgraph ECON["2. Who may work"]
-        STATUS --> GATE{{"Eligible?"}}:::gate
-        GATE -- "pool down, model dead or spent,<br/>over its salary, wrong domain" --> SKIP["Skipped"]:::stop
-        GATE -- yes --> RANK["Rank by capability and track record,<br/>free first"]:::gate
-        RANK --> CHAIN["Role chain, walked down<br/>T1 deep, T2 analysis, T3 code, T4 grind"]:::gate
-        CHAIN --> SPEND["Spend, counted under a lock"]:::gate
-    end
-
-    subgraph RUN["3. The work"]
-        SPEND --> INVOKE["invoke.mjs<br/>the model name each CLI accepts"]:::work
-        INVOKE --> OC["opencode"]:::cli & KI["kilo"]:::cli & CL["cline"]:::cli & AG["agy"]:::cli
-        OC & KI & CL & AG --> END{{"How did it end?"}}:::work
-    end
-
-    END -- "MISSION_COMPLETE, exit 0,<br/>JSON contract met" --> DONE(["Done"]):::done
-
-    subgraph RETURN["4. The descent and the return"]
-        END -- "quota error" --> SPENT["Marked spent until its reset"]:::stop
-        END -- "crash, refusal, timeout" --> FAULT["Counts against its track record"]:::stop
-        END -- "not done, left a handoff" --> BATON["HANDOFF.md<br/>by the model, or rebuilt from git"]:::work
-        SPENT & FAULT --> CHOKE["Choked for this mission"]:::stop
-        CHOKE --> BATON
-        BATON --> NEXT{{"Next usable model?"}}:::gate
-        NEXT -- "none fits the domain" --> HOLD(["HOLD, exit 42: a person decides"]):::stop
-        NEXT -- "none, or out of steps" --> STUCK(["Stuck, exit 3"]):::stop
-    end
-
-    NEXT -- "yes, it takes the baton" --> SPEND
-
-    classDef goal fill:#063524,stroke:#C9A24B,stroke-width:3px,color:#ffffff
-    classDef work fill:#0B5D3B,stroke:#063524,stroke-width:2px,color:#ffffff
-    classDef cli fill:#1A8757,stroke:#063524,stroke-width:2px,color:#ffffff
-    classDef gate fill:#0A4A31,stroke:#C9A24B,stroke-width:2px,color:#F0DCA0
-    classDef live fill:#0A3B52,stroke:#6DAEDB,stroke-width:2px,color:#ffffff
-    classDef stop fill:#5A1A1A,stroke:#B04040,stroke-width:2px,color:#ffffff
-    classDef done fill:#D4ECDE,stroke:#0B5D3B,stroke-width:3px,color:#063D27
-    style ROSTER fill:#6DAEDB1A,stroke:#6DAEDB
-    style ECON fill:#C9A24B1A,stroke:#C9A24B
-    style RUN fill:#1A87571A,stroke:#1A8757
-    style RETURN fill:#B040401A,stroke:#B04040
-```
-
-### One goal, many models: fan-out and debate
-
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 340, "rankSpacing": 30, "nodeSpacing": 30, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart TD
-    GOAL(["Goal"]):::goal --> ORCH["Orchestrator<br/>splits it into subtasks"]:::goal
-    ORCH -- "ordinary subtask" --> SOLO["mission.mjs<br/>one model at a time, as above"]:::work
-    ORCH -- "the answer must be right" --> CONS["consensus.mjs<br/>one brief, N lanes"]:::work
-
-    subgraph FAN["Lanes in parallel, each on a different model"]
-        CONS --> ALIVE{{"Lane alive?"}}:::live
-        ALIVE -- no --> SWAP["Swap in a model<br/>no other lane uses"]:::live
-        ALIVE -- yes --> PAY{{"Within salary<br/>and pool limit?"}}:::gate
-        SWAP --> PAY
-        PAY -- no --> OUT["Not dispatched,<br/>reason written down"]:::stop
-        PAY -- yes --> M1["Model A"]:::cli & M2["Model B"]:::cli & M3["Model C"]:::cli
-    end
-
-    M1 & M2 & M3 --> JSON["consensus.json<br/>every answer, every skipped lane"]:::work
-    M1 & M2 & M3 -. "tokens and cost" .-> LEDGER[("Salary ledger")]:::gate
-    OUT --> JSON
-
-    subgraph COURT["Judgment"]
-        JSON --> AGREE{{"Do they agree?"}}:::goal
-        AGREE -- no --> DEBATE["Debate<br/>each argues its case and<br/>the best case against it"]:::work
-        AGREE -- yes --> JUDGE["Orchestrator judges<br/>the evidence, not the votes"]:::goal
-        DEBATE --> JUDGE
-    end
-
-    SOLO --> VERIFY{{"Verified?"}}:::live
-    JUDGE --> VERIFY
-    VERIFY -- "no, send it back" --> ORCH
-    VERIFY -- yes --> FINAL(["Deliverable"]):::done
-
-    classDef goal fill:#063524,stroke:#C9A24B,stroke-width:3px,color:#ffffff
-    classDef work fill:#0B5D3B,stroke:#063524,stroke-width:2px,color:#ffffff
-    classDef cli fill:#1A8757,stroke:#063524,stroke-width:2px,color:#ffffff
-    classDef gate fill:#0A4A31,stroke:#C9A24B,stroke-width:2px,color:#F0DCA0
-    classDef live fill:#0A3B52,stroke:#6DAEDB,stroke-width:2px,color:#ffffff
-    classDef stop fill:#5A1A1A,stroke:#B04040,stroke-width:2px,color:#ffffff
-    classDef done fill:#D4ECDE,stroke:#0B5D3B,stroke-width:3px,color:#063D27
-    style FAN fill:#1A87571A,stroke:#1A8757
-    style COURT fill:#C9A24B1A,stroke:#C9A24B
-```
+`mission.mjs`, `route.mjs`, `economy.mjs pick` and the substitutions in `consensus.mjs` all use the same ranking, so they agree on what is usable.
 
 On a quota error the model is choked and the subtask hands over to the next model by the live ranking, re-priced at the economy gate. This is the descent and the return in one step: the cold model is left below, and the work comes back up on a living one. Reputation-staking judgments (severity calls, multi-step chains, anything that ships) are sent to two or three models that argue and steelman each other, and the orchestrator judges the argument quality.
 
