@@ -46,27 +46,97 @@ The mark carries one idea above all: something that once felt lifeless can becom
 5. The verifier (a cheap budget subagent) checks that each subtask produced its contracted output.
 6. The orchestrator arbitrates between answers by evidence, not vote count, and synthesizes the result.
 
-On a 429 or an exhausted pool, the model is choked and the subtask hands over to the next model in its `handover_to` chain, re-priced at the economy gate. This is the descent and the return in one step: the cold model is left below, and the work comes back up on a living one. Reputation-staking judgments (severity calls, multi-step chains, anything that ships) are sent to two or three models that argue and steelman each other, and the orchestrator judges the argument quality.
+### How one subtask finds its model
+
+`mission.mjs`, `route.mjs`, `economy.mjs pick` and the substitutions in `consensus.mjs` all use the same ranking, so they agree on what is usable.
+
+```mermaid
+flowchart TD
+    B["Subtask brief<br/>role + domain"] --> F{"Last re-tier<br/>over 6h ago?"}
+    F -- yes --> T["live-tier.mjs<br/>rebuild roster and tiers"]
+    F -- no --> S["live-tier.mjs --status<br/>quick pool check"]
+    T --> S
+    S --> G{"Eligibility gate,<br/>per model"}
+    G -- "pool down, dead model,<br/>quota mark, choked,<br/>salary, token or dollar cap,<br/>wrong domain" --> X["Skipped"]
+    G -- passes --> R["Rank: capability and track record,<br/>then free first"]
+
+    subgraph TIERS["Role chain, walked downwards"]
+        direction LR
+        D["T1 deep"] --> A["T2 analysis"] --> C["T3 code"] --> N["T4 grind"]
+    end
+
+    R --> TIERS
+    TIERS --> P["spend<br/>counted under a lock"]
+    P --> I["invoke.mjs<br/>model name each CLI accepts"]
+    I --> O["opencode"] & K["kilo"] & L["cline"] & E["aider"] & Y["agy"]
+```
+
+### What happens when a model stops
+
+```mermaid
+flowchart TD
+    RUN["Model runs the brief"] --> Q{"How did it end?"}
+    Q -- "MISSION_COMPLETE, exit 0,<br/>JSON contract met" --> OK["Done"]
+    Q -- "not done, but left a<br/>fresh HANDOFF.md" --> BATON["Baton passed<br/>not choked, may return later"]
+    Q -- "quota error" --> MARK["Only this model marked spent<br/>until its reset, 6h if unknown"]
+    Q -- "crash, refusal or timeout<br/>with nothing to show" --> FAULT["Counts against<br/>its track record"]
+    MARK --> CHOKE["Choked for this mission"]
+    FAULT --> CHOKE
+    BATON --> H["HANDOFF.md<br/>written by the model, or rebuilt from git"]
+    CHOKE --> H
+    H --> NEXT{"Next usable model<br/>for role and domain?"}
+    NEXT -- yes --> RUN
+    NEXT -- "no, domain was set" --> HOLD["HOLD file, exit 42<br/>a person decides"]
+    NEXT -- "no, or out of steps" --> STUCK["Stuck, exit 3"]
+```
+
+### Fan-out and debate
+
+```mermaid
+sequenceDiagram
+    participant O as Orchestrator
+    participant C as consensus.mjs
+    participant E as economy.mjs
+    participant M as Lanes (different models)
+    O->>C: one brief, N lanes
+    C->>C: swap dead lanes for unused models
+    par each lane
+        C->>E: spend
+        alt over salary or pool limit
+            E-->>C: refused, lane is not dispatched
+        else within budget
+            C->>M: dispatch
+            M-->>C: result.json
+            C->>E: record tokens and cost
+        end
+    end
+    C-->>O: consensus.json, with the reason for every skipped lane
+    O->>O: judge the evidence, not the votes
+```
+
+On a quota error the model is choked and the subtask hands over to the next model by the live ranking, re-priced at the economy gate. This is the descent and the return in one step: the cold model is left below, and the work comes back up on a living one. Reputation-staking judgments (severity calls, multi-step chains, anything that ships) are sent to two or three models that argue and steelman each other, and the orchestrator judges the argument quality.
 
 ## Per-model liveness
 
-`economy.mjs` `isEligible` excludes dead models by id. `live-tier.mjs` probes each model's CLI (`classifyCliProbe`) and writes `liveness` and `lastVerified` per model id into `models.json`. The classifier is conservative: a transient 500 where the error suggests the same model is marked transient; a suggestion of a different model is marked dead; ambiguous results default to transient. A model already marked alive is never downgraded. On roster rebuild, `liveness` and `lastVerified` are carried forward by id, not wiped on retier.
+`economy.mjs` `isEligible` excludes dead models by id. `live-tier.mjs` probes each model's CLI (`classifyCliProbe`) and writes `liveness` and `lastVerified` per model id into `models.json`. The classifier is conservative: a transient 500 where the error suggests the same model is marked transient; a suggestion of a different model is marked dead; ambiguous results default to transient. A transient error never downgrades a model already marked alive. On roster rebuild, `liveness` and `lastVerified` are carried forward by id, not wiped on retier.
 
 ## Import main-guard
 
-`IS_MAIN` in `live-tier.mjs` compares `realpath(import.meta.url)` to `realpath(argv[1])`. When the module is imported rather than run directly, it forces `NOPROBE` and `DRY` on: no probing, no file writes. Direct execution is unchanged.
+Everything in `live-tier.mjs` that probes or writes runs in `main()`, which is only called when the file is run directly. Importing it has no side effects.
+
+A pool that cannot be reached during a re-tier (no network, logged-out CLI, provider down) keeps its last known models. It stays unrouted while it is down, and an outage does not empty the roster.
 
 ## Roster immutability
 
-`models.json` is held immutable via `chattr +i` as a last-resort guard against accidental or malicious writes. `writeRoster` lifts the immutable bit, writes the file, and re-locks it in a `finally` block. On systems where passwordless `sudo`/`chattr` is unavailable, this degrades to a plain write. Only `models.json` is locked; `pool_status.json` has multiple legitimate writers and is not locked.
+`models.json` is held immutable via `chattr +i` as a last-resort guard against accidental or malicious writes. `writeRoster` lifts the immutable bit, writes the file, and re-locks it in a `finally` block. On systems where passwordless `sudo`/`chattr` is unavailable, this degrades to a plain write. A roster inside a git checkout is never locked, because git could not update it. Only `models.json` is locked; `pool_status.json` has multiple legitimate writers and is not locked.
 
 ## Aider shell access
 
-The aider relay accepts a `--allow-shell` flag, default off. With the flag off, the relay passes `--no-suggest-shell-commands` to aider. With the flag on, aider can execute shell commands (for example, the `tb` toolbelt). `mission.mjs` passes `--allow-shell` on every aider dispatch. The guardrail is the brief and the `tb` dispatcher, not the relay.
+The aider relay accepts a `--allow-shell` flag, default off. With the flag off, the relay passes `--no-suggest-shell-commands` to aider. With the flag on, aider can execute shell commands (for example, the `tb` toolbelt). `mission.mjs` passes `--allow-shell` on every aider dispatch and `--dangerously-skip-permissions` on every agy dispatch, because nobody is there to answer a prompt. `consensus.mjs` does so only with `--full-access`. The guardrail is the brief, so point a mission only at a folder and a machine you are willing to let it change.
 
 ## Engine-bypass gates
 
-Located in `engine/hooks/`. Two shell hooks enforce mechanical discipline:
+Located in `engine/hooks/`. Two shell hooks keep a cooperating model on the engine's path. They match command text, so they are a guardrail and not a sandbox. They need `jq`:
 
 - **engine_gate.sh** (PreToolUse): denies manual lane steering (`economy ... choke`), shell writes to roster files, and in-process Node writes to the roster. Reads and the engine's own writes pass through.
 - **dispatch_log.sh** (PreToolUse, non-blocking): appends one audit line per dispatch recording timestamp, driver, mission, role, lanes, and the live `pool_status` snapshot with its generated-time, so a stale roster is visible after the fact.
@@ -75,12 +145,12 @@ Located in `engine/hooks/`. Two shell hooks enforce mechanical discipline:
 
 For a step-by-step setup, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
-Install Node 18+, then the CLIs you want in the fleet (opencode, aider, cline, agy, kilo). Point the engine at its config directory with `CONFIG_DIR` (default `/home/user/.config/delegate-skills`). Then:
+Install Node 18+, then the CLIs you want in the fleet (opencode, aider, cline, agy, kilo). The engine reads its data from `CONFIG_DIR`. By default that is `~/.config/delegate-skills` when it holds a `models.json`, else the repo's own `engine/`. Then:
 
 ```
-node engine/mission.mjs --brief brief.json --role deep --mission demo
-node engine/route.mjs --json
-node engine/economy.mjs pick   --role deep --mission demo
+node engine/route.mjs --json                                            # best model per role
+node engine/economy.mjs pick   --role deep --mission demo              # one pick, nothing is spent
+node engine/mission.mjs --brief brief.json --role deep --mission demo   # a real run
 node engine/consensus.mjs --brief brief.txt --lanes patch,tests,fast --mission demo
 ```
 
@@ -111,38 +181,43 @@ Each lane in `engine/config.json` binds a lane name to one implementer CLI and o
 "deep-free": { "implementer": "opencode", "model": "google/gemini-3.1-pro-preview" }
 ```
 
-The `*-delegate` skills each provide a `scripts/relay.mjs`, which is what `consensus.mjs` spawns per lane. The economy reads `engine/models.json` for salaries and pool limits. Point the engine at its config directory with `CONFIG_DIR` (default `/home/user/.config/delegate-skills`). To add a CLI to the fleet, add a lane for it in `config.json` and an entry in `models.json` with its intelligence, salary, quota pool, and handover chain.
+Each CLI is driven by a `relay.mjs`. An installed `~/.claude/skills/<cli>-delegate/scripts/relay.mjs` is used first (set `SKILLS_DIR` to look elsewhere), else the copy in `engine/relays/`. The economy reads `engine/models.json` for salaries and pool limits. To add a CLI to the fleet, add a lane for it in `config.json` and an entry in `models.json` with its intelligence, salary and quota pool. If the CLI wants its model name in a form of its own, add that to `invoke.mjs`.
 
 ## The economy (the seasons)
 
-The economy is the calendar of the fleet. It knows which pools are in season and which are below ground, and it never sends work to a field that cannot grow it. Models are grouped into four tiers: T1 deep, T2 strong, T3 code, T4 grind, each mapped to a role. Every model has a salary (the number of dispatches it gets before handover) and a quota pool (the real provider limit it shares with other CLIs on the same key). The economy gate meters spend against both. `pick` returns the best eligible model for a role (highest intelligence, free first, smallest pool, as a tie-break), `spend` records a dispatch, `choke` marks a model (or a whole pool) spent and names its handover, and `status` prints what is left. A 429 or a hit pool limit triggers a choke, which hands the work to the next model in the `handover_to` chain.
+The economy is the calendar of the fleet. It knows which pools are in season and which are below ground, and it never sends work to a field that cannot grow it. Models are grouped into four tiers: T1 deep, T2 strong, T3 code, T4 grind, each mapped to a role. Every model has a salary (the number of dispatches it gets before handover) and a quota pool (the real provider limit it shares with other CLIs on the same key). The economy gate meters spend against both. Salary counts per mission. A pool with a daily or monthly quota is counted across all missions, in `pool_usage.json`, because the provider does the same. `pick` returns the best eligible model for a role (highest intelligence, free first, smallest pool, as a tie-break), `spend` counts a dispatch, `record` adds its tokens and cost afterwards, `choke` marks a model (or a whole pool) spent and names its handover, and `status` prints what is left. A quota error or a spent salary triggers a choke, which hands the work to the best model that is usable at that moment.
 
 ## Consensus and debate (the chorus)
 
-No single voice is trusted with a judgment that matters. `engine/consensus.mjs` fans one brief out to N lanes in parallel, collects each lane's `result.json`, and writes one combined `consensus.json`. Each dispatch is metered against the ledger so a fan-out cannot drain a shared pool unseen. For a reputation-staking judgment, send the same evidence to several lanes, have each argue a position and steelman the other, and judge the argument quality rather than counting votes.
+No single voice is trusted with a judgment that matters. `engine/consensus.mjs` fans one brief out to N lanes in parallel, collects each lane's `result.json`, and writes one combined `consensus.json`. With `--mission`, each dispatch is metered against the ledger so a fan-out cannot drain a shared pool unseen, and `consensus.json` marks every lane that could not be metered. For a reputation-staking judgment, send the same evidence to several lanes, have each argue a position and steelman the other, and judge the argument quality rather than counting votes.
 
 ## File reference
 
-Full detail, including every function and CLI command, is in [docs/FILE_REFERENCE.md](docs/FILE_REFERENCE.md).
+Flags and details are in [docs/FILE_REFERENCE.md](docs/FILE_REFERENCE.md).
 
 | File | What it is |
 | --- | --- |
-| [engine/config.json](docs/FILE_REFERENCE.md#engineconfigjson) | The lane map: lane name to implementer CLI and model. |
-| [engine/economy.mjs](docs/FILE_REFERENCE.md#engineeconomymjs) | The salary and quota ledger CLI (pick, spend, choke, status). |
-| [engine/route.mjs](docs/FILE_REFERENCE.md#enginemodelsjson) | Pre-dispatch auto-routing: refreshes pool_status, picks best-UP per role, substitutes dead pools. |
-| [engine/mission.mjs](docs/FILE_REFERENCE.md#enginefree_modelsjson) | Drives salary + handover. |
-| [engine/guard.mjs](docs/FILE_REFERENCE.md#enginepool_statusjson) | The critical-file guard: restores models.json/config.json if a dispatch mutates them. |
-| [engine/consensus.mjs](docs/FILE_REFERENCE.md#engineconsensusmjs) | The parallel fan-out engine over fleet lanes. |
-| [engine/infer.mjs](docs/FILE_REFERENCE.md#engineledgertemplatejson) | Dispatched models run real tools rather than simulate. |
-| [engine/economy.test.mjs](docs/FILE_REFERENCE.md#engineeconomytestmjs) | Tests for the economy. |
-| [engine/models.json](docs/FILE_REFERENCE.md#enginemodelsjson) | Model intelligence and salary database, with quota pools and tiers. |
-| [engine/free_models.json](docs/FILE_REFERENCE.md#enginefree_modelsjson) | Wider roster of free models by pool. |
-| [engine/pool_status.json](docs/FILE_REFERENCE.md#enginepool_statusjson) | Point-in-time snapshot of each pool's live status. |
-| [engine/ledger.template.json](docs/FILE_REFERENCE.md#engineledgertemplatejson) | Per-mission ledger template. |
-| [engine/RULES-token-thrift.md](docs/FILE_REFERENCE.md#enginerules-token-thriftmd) | Output contract every delegated implementer follows. |
-| [engine/live-tier.mjs](docs/FILE_REFERENCE.md#enginelive-tiermjs) | Per-model liveness prober and roster rebuilder with OS-level immutability. |
-| [engine/hooks/engine_gate.sh](docs/FILE_REFERENCE.md#enginehooksenginegate-sh) | PreToolUse hook: denies manual lane steering and roster writes. |
-| [engine/hooks/dispatch_log.sh](docs/FILE_REFERENCE.md#enginehooksdispatchlog-sh) | PreToolUse hook: audit log for each dispatch with pool_status snapshot. |
+| [engine/config.json](engine/config.json) | The lane map (lane name to CLI and model) and the domain rules. |
+| [engine/economy.mjs](engine/economy.mjs) | The salary and quota ledger, and the one model ranking everything else uses. |
+| [engine/route.mjs](engine/route.mjs) | Refreshes pool status, prints the best model per role, swaps a dead lane. |
+| [engine/mission.mjs](engine/mission.mjs) | Runs one brief through models in turn until it is done. |
+| [engine/consensus.mjs](engine/consensus.mjs) | Sends one brief to several lanes at once. |
+| [engine/live-tier.mjs](engine/live-tier.mjs) | Lists and probes models, rebuilds the roster. |
+| [engine/invoke.mjs](engine/invoke.mjs) | Turns a roster model into the arguments its CLI accepts. |
+| [engine/exhaust.mjs](engine/exhaust.mjs) | Decides what is a quota error and how long it lasts. |
+| [engine/guard.mjs](engine/guard.mjs) | Restores `models.json` and `config.json` if a dispatch changed them. |
+| [engine/lock.mjs](engine/lock.mjs) | File lock and atomic JSON writes. |
+| [engine/paths.mjs](engine/paths.mjs) | Where data, relays and keys are found. |
+| [engine/infer.mjs](engine/infer.mjs) | Pool and role for a lane that is missing from the roster. |
+| [engine/models.json](engine/models.json) | Model scores, salaries, pools and tiers. |
+| [engine/free_models.json](engine/free_models.json) | Wider roster of free models by pool. |
+| [engine/pool_status.json](engine/pool_status.json) | Snapshot of each pool's status. |
+| [engine/RULES-token-thrift.md](engine/RULES-token-thrift.md) | Output contract every delegated implementer follows. |
+| [engine/hooks/engine_gate.sh](engine/hooks/engine_gate.sh) | Hook: denies manual lane steering and roster writes. |
+| [engine/hooks/dispatch_log.sh](engine/hooks/dispatch_log.sh) | Hook: one audit line per dispatch. |
+| [claude-fleet/](claude-fleet/README.md) | Optional local proxy that puts fleet models in Claude Code's `/model` picker. |
+
+Tests: `node --test engine/*.test.mjs engine/relays/*/*.test.mjs claude-fleet/*.test.mjs`. They use stub CLIs, so nothing is spent.
 
 ## Usage examples
 
@@ -156,7 +231,9 @@ node engine/consensus.mjs --brief brief.txt --lanes patch,tests,fast --mission d
 
 ## Limitations
 
-- `consensus.mjs` currently hardcodes the config path (`/home/user/.config/delegate-skills`) and the `~/.claude/skills` relay path. `economy.mjs` defaults the same path but honors `CONFIG_DIR`, `MODELS_FILE`, and `TEMPLATE_FILE`. Make the consensus paths configurable before running it elsewhere.
+- **Client data:** every brief goes to a third-party provider, and free tiers may train on what they receive. Strip client names, hosts and credentials, or use a provider your contract allows.
+- **Dollar wall:** `cost_salary_usd` stops a model for the rest of the mission after $0.01 of reported cost. If a CLI reports list price on a tier that is free for you, add that pool to `notional_cost_pools` in `config.json`.
+- **Domain rules** match on model names. A model that matches no pattern counts as fit for both domains.
 - `pool_status.json` and `free_models.json` are snapshots. They record what was true when written, not live state. Re-check a provider before trusting its listed status.
 - Salaries and pool limits in `models.json` are calibrated from observed quota. They need re-calibration per account and over time.
 

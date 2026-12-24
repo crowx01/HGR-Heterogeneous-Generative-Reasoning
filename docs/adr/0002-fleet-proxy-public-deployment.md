@@ -1,6 +1,7 @@
 # ADR 0002: Fleet-proxy deployment (claude-fleet subdirectory of HGR)
 - Status: Accepted (supersedes earlier public-repo plan)
 - Date: 2026-12-09
+- Note (2026-12-24): this repo is public now, so "private by default" below no longer holds. The code in it carries no secrets. Tokens are created at install time and stay in the user's home.
 
 ## Context
 
@@ -29,6 +30,6 @@ Keeping it as a subdirectory of HGR means one clone, one source of truth, privat
 
 ## Install
 
-git clone git@github.com:crowx01/HGR.git
-cd HGR/claude-fleet
+git clone https://github.com/crowx01/HGR-Heterogeneous-Generative-Reasoning
+cd HGR-Heterogeneous-Generative-Reasoning/claude-fleet
 ./install.sh

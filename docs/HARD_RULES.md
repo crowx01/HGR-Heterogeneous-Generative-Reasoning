@@ -1,6 +1,6 @@
 # Hard Rules
 
-These rules are mechanically enforced. They are not guidelines.
+These rules bind the orchestrator. The engine and its hooks enforce what they can: routing, metering, the output contract and roster restore. The hooks match command text, so they stop slips and not a determined bypass.
 
 ## 1. Route through the engine, never bypass model selection
 
