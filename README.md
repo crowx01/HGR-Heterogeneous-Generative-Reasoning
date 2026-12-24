@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hgr-logo.svg" width="560" alt="HGR - Heterogeneous Generative Reasoning">
+  <img src="assets/hgr-logo.svg" width="760" alt="HGR - Heterogeneous Generative Reasoning. Persephone in profile, crowned with narcissus, an opened pomegranate beside her.">
 </p>
 
 <p align="center"><em>When Persephone rises, the dead ground turns green again.</em></p>
@@ -20,7 +20,9 @@ Different models have different costs, capabilities, and quotas. Like the season
 
 ## Persephone's return
 
-HGR takes its name and its mark from the myth. Persephone spends part of the year in the underworld, where nothing grows, and part above, where everything does. The system lives the same cycle. A model pool falls dormant when its quota is spent or a provider rate-limits it, which is the husk in the logo and Persephone's descent. The orchestrator is the return: it reroutes a choked model to the next in its chain, wakes a different provider, and keeps the task moving so nothing that looked dead stays dead. The bloom rising from the husk is a subtask that had stalled and is now running again on another model.
+HGR takes its name and its mark from the myth. Persephone spends part of the year in the underworld, where nothing grows, and part above, where everything does. The system lives the same cycle. A model pool falls dormant when its quota is spent or a provider rate-limits it, which is Persephone's descent. The orchestrator is the return: it reroutes a choked model to the next in its chain, wakes a different provider, and keeps the task moving so nothing that looked dead stays dead.
+
+In the mark she stands between the two worlds. The front of her crown is in flower: narcissus, the bloom she was reaching for when the ground opened, and the red blossom of the pomegranate. The back of it has already withered, and its leaves are falling behind her. Beside her lies the opened pomegranate, whose seeds bind her to go back.
 
 The mark carries one idea above all: something that once felt lifeless can become meaningful again. Each part of the system maps to a part of the myth:
 
@@ -46,72 +48,106 @@ The mark carries one idea above all: something that once felt lifeless can becom
 5. The verifier (a cheap budget subagent) checks that each subtask produced its contracted output.
 6. The orchestrator arbitrates between answers by evidence, not vote count, and synthesizes the result.
 
-### How one subtask finds its model
+The colors match the picture above: dark green for work, gold outline for the economy, blue for liveness, red for a stop, and light green for a finished result.
 
-`mission.mjs`, `route.mjs`, `economy.mjs pick` and the substitutions in `consensus.mjs` all use the same ranking, so they agree on what is usable.
+### One subtask, from brief to result
 
-```mermaid
-flowchart TD
-    B["Subtask brief<br/>role + domain"] --> F{"Last re-tier<br/>over 6h ago?"}
-    F -- yes --> T["live-tier.mjs<br/>rebuild roster and tiers"]
-    F -- no --> S["live-tier.mjs --status<br/>quick pool check"]
-    T --> S
-    S --> G{"Eligibility gate,<br/>per model"}
-    G -- "pool down, dead model,<br/>quota mark, choked,<br/>salary, token or dollar cap,<br/>wrong domain" --> X["Skipped"]
-    G -- passes --> R["Rank: capability and track record,<br/>then free first"]
-
-    subgraph TIERS["Role chain, walked downwards"]
-        direction LR
-        D["T1 deep"] --> A["T2 analysis"] --> C["T3 code"] --> N["T4 grind"]
-    end
-
-    R --> TIERS
-    TIERS --> P["spend<br/>counted under a lock"]
-    P --> I["invoke.mjs<br/>model name each CLI accepts"]
-    I --> O["opencode"] & K["kilo"] & L["cline"] & Y["agy"]
-```
-
-### What happens when a model stops
+How a subtask finds its model, and what happens when that model stops. `mission.mjs`, `route.mjs`, `economy.mjs pick` and the substitutions in `consensus.mjs` all use the same ranking, so they agree on what is usable.
 
 ```mermaid
 flowchart TD
-    RUN["Model runs the brief"] --> Q{"How did it end?"}
-    Q -- "MISSION_COMPLETE, exit 0,<br/>JSON contract met" --> OK["Done"]
-    Q -- "not done, but left a<br/>fresh HANDOFF.md" --> BATON["Baton passed<br/>not choked, may return later"]
-    Q -- "quota error" --> MARK["Only this model marked spent<br/>until its reset, 6h if unknown"]
-    Q -- "crash, refusal or timeout<br/>with nothing to show" --> FAULT["Counts against<br/>its track record"]
-    MARK --> CHOKE["Choked for this mission"]
-    FAULT --> CHOKE
-    BATON --> H["HANDOFF.md<br/>written by the model, or rebuilt from git"]
-    CHOKE --> H
-    H --> NEXT{"Next usable model<br/>for role and domain?"}
-    NEXT -- yes --> RUN
-    NEXT -- "no, domain was set" --> HOLD["HOLD file, exit 42<br/>a person decides"]
-    NEXT -- "no, or out of steps" --> STUCK["Stuck, exit 3"]
+    BRIEF(["Subtask brief: role + domain"]):::goal --> TTL{"Last re-tier over 6h ago?"}:::live
+
+    subgraph ROSTER["1. Who is alive"]
+        TTL -- yes --> RETIER["live-tier.mjs<br/>probe models, rebuild roster and tiers"]:::live
+        TTL -- no --> STATUS["live-tier.mjs --status<br/>quick pool check"]:::live
+        RETIER --> STATUS
+    end
+
+    subgraph ECON["2. Who may work"]
+        STATUS --> GATE{"Eligible?"}:::gate
+        GATE -- "pool down, model dead or spent,<br/>over its salary, wrong domain" --> SKIP["Skipped"]:::stop
+        GATE -- yes --> RANK["Rank by capability and track record,<br/>free first"]:::gate
+        RANK --> CHAIN["Role chain, walked down<br/>T1 deep, T2 analysis, T3 code, T4 grind"]:::gate
+        CHAIN --> SPEND["Spend, counted under a lock"]:::gate
+    end
+
+    subgraph RUN["3. The work"]
+        SPEND --> INVOKE["invoke.mjs<br/>the model name each CLI accepts"]:::work
+        INVOKE --> OC["opencode"]:::cli & KI["kilo"]:::cli & CL["cline"]:::cli & AG["agy"]:::cli
+        OC & KI & CL & AG --> END{"How did it end?"}:::work
+    end
+
+    END -- "MISSION_COMPLETE, exit 0,<br/>JSON contract met" --> DONE(["Done"]):::done
+
+    subgraph RETURN["4. The descent and the return"]
+        END -- "quota error" --> SPENT["Marked spent until its reset"]:::stop
+        END -- "crash, refusal, timeout" --> FAULT["Counts against its track record"]:::stop
+        END -- "not done, left a handoff" --> BATON["HANDOFF.md<br/>by the model, or rebuilt from git"]:::work
+        SPENT & FAULT --> CHOKE["Choked for this mission"]:::stop
+        CHOKE --> BATON
+        BATON --> NEXT{"Next usable model?"}:::gate
+        NEXT -- "none fits the domain" --> HOLD(["HOLD, exit 42: a person decides"]):::stop
+        NEXT -- "none, or out of steps" --> STUCK(["Stuck, exit 3"]):::stop
+    end
+
+    NEXT -- "yes, it takes the baton" --> SPEND
+
+    classDef goal fill:#063524,stroke:#C9A24B,stroke-width:3px,color:#ffffff
+    classDef work fill:#0B5D3B,stroke:#063524,stroke-width:2px,color:#ffffff
+    classDef cli fill:#1A8757,stroke:#063524,stroke-width:2px,color:#ffffff
+    classDef gate fill:#0A4A31,stroke:#C9A24B,stroke-width:2px,color:#F0DCA0
+    classDef live fill:#0A3B52,stroke:#6DAEDB,stroke-width:2px,color:#ffffff
+    classDef stop fill:#5A1A1A,stroke:#B04040,stroke-width:2px,color:#ffffff
+    classDef done fill:#D4ECDE,stroke:#0B5D3B,stroke-width:3px,color:#063D27
+    style ROSTER fill:#6DAEDB1A,stroke:#6DAEDB
+    style ECON fill:#C9A24B1A,stroke:#C9A24B
+    style RUN fill:#1A87571A,stroke:#1A8757
+    style RETURN fill:#B040401A,stroke:#B04040
 ```
 
-### Fan-out and debate
+### One goal, many models: fan-out and debate
 
 ```mermaid
-sequenceDiagram
-    participant O as Orchestrator
-    participant C as consensus.mjs
-    participant E as economy.mjs
-    participant M as Lanes (different models)
-    O->>C: one brief, N lanes
-    C->>C: swap dead lanes for unused models
-    par each lane
-        C->>E: spend
-        alt over salary or pool limit
-            E-->>C: refused, lane is not dispatched
-        else within budget
-            C->>M: dispatch
-            M-->>C: result.json
-            C->>E: record tokens and cost
-        end
+flowchart TD
+    GOAL(["Goal"]):::goal --> ORCH["Orchestrator<br/>splits it into subtasks"]:::goal
+    ORCH -- "ordinary subtask" --> SOLO["mission.mjs<br/>one model at a time, as above"]:::work
+    ORCH -- "the answer must be right" --> CONS["consensus.mjs<br/>one brief, N lanes"]:::work
+
+    subgraph FAN["Lanes in parallel, each on a different model"]
+        CONS --> ALIVE{"Lane alive?"}:::live
+        ALIVE -- no --> SWAP["Swap in a model<br/>no other lane uses"]:::live
+        ALIVE -- yes --> PAY{"Within salary<br/>and pool limit?"}:::gate
+        SWAP --> PAY
+        PAY -- no --> OUT["Not dispatched,<br/>reason written down"]:::stop
+        PAY -- yes --> M1["Model A"]:::cli & M2["Model B"]:::cli & M3["Model C"]:::cli
     end
-    C-->>O: consensus.json, with the reason for every skipped lane
-    O->>O: judge the evidence, not the votes
+
+    M1 & M2 & M3 --> JSON["consensus.json<br/>every answer, every skipped lane"]:::work
+    M1 & M2 & M3 -. "tokens and cost" .-> LEDGER[("Salary ledger")]:::gate
+    OUT --> JSON
+
+    subgraph COURT["Judgment"]
+        JSON --> AGREE{"Do they agree?"}:::goal
+        AGREE -- no --> DEBATE["Debate<br/>each argues its case and<br/>the best case against it"]:::work
+        AGREE -- yes --> JUDGE["Orchestrator judges<br/>the evidence, not the votes"]:::goal
+        DEBATE --> JUDGE
+    end
+
+    SOLO --> VERIFY{"Verified?"}:::live
+    JUDGE --> VERIFY
+    VERIFY -- "no, send it back" --> ORCH
+    VERIFY -- yes --> FINAL(["Deliverable"]):::done
+
+    classDef goal fill:#063524,stroke:#C9A24B,stroke-width:3px,color:#ffffff
+    classDef work fill:#0B5D3B,stroke:#063524,stroke-width:2px,color:#ffffff
+    classDef cli fill:#1A8757,stroke:#063524,stroke-width:2px,color:#ffffff
+    classDef gate fill:#0A4A31,stroke:#C9A24B,stroke-width:2px,color:#F0DCA0
+    classDef live fill:#0A3B52,stroke:#6DAEDB,stroke-width:2px,color:#ffffff
+    classDef stop fill:#5A1A1A,stroke:#B04040,stroke-width:2px,color:#ffffff
+    classDef done fill:#D4ECDE,stroke:#0B5D3B,stroke-width:3px,color:#063D27
+    style FAN fill:#1A87571A,stroke:#1A8757
+    style COURT fill:#C9A24B1A,stroke:#C9A24B
 ```
 
 On a quota error the model is choked and the subtask hands over to the next model by the live ranking, re-priced at the economy gate. This is the descent and the return in one step: the cold model is left below, and the work comes back up on a living one. Reputation-staking judgments (severity calls, multi-step chains, anything that ships) are sent to two or three models that argue and steelman each other, and the orchestrator judges the argument quality.
@@ -234,6 +270,26 @@ node engine/consensus.mjs --brief brief.txt --lanes patch,tests,fast --mission d
 - **Domain rules** match on model names. A model that matches no pattern counts as fit for both domains.
 - `pool_status.json` and `free_models.json` are snapshots. They record what was true when written, not live state. Re-check a provider before trusting its listed status.
 - Salaries and pool limits in `models.json` are calibrated from observed quota. They need re-calibration per account and over time.
+
+## The descent
+
+She did not say goodbye. The dead never do.
+
+It began with the birds. They stopped in the middle of a note, all of them at once, and in that silence every flower in the field turned its face to the ground, as if listening for footsteps below. She was already walking. The narcissus went black in her hair. Six seeds lay in her like six small coals, and each one knew the way home.
+
+The earth opened without a sound. It had been practicing.
+
+Her mother reached the place by nightfall and dug until her fingers were bone. She called the name into the hole until it was no longer a name, only a noise that an animal makes. What came back up was not an answer. It was the cold.
+
+Then the light went, field by field. The rivers stopped with their mouths open. The orchards stood like hands thrust up from graves. In the houses they burned the chairs, then the doors, then the cradles, and when there was nothing left to burn they sat in the dark and counted each other breathing, and every night the count came out smaller.
+
+Below, she took her seat beside the king. The crown they gave her there had never been alive. The shades came to her in their thousands and held up their empty hands, and she looked at them the way winter looks at a field.
+
+She does not weep anymore. That was the last warm thing in her, and she left it at the gate.
+
+Above, one voice after another falls silent. Somewhere a last lamp gutters, and whoever is holding it whispers that spring always comes.
+
+Nothing in the dark agrees.
 
 ## Acknowledgements
 
