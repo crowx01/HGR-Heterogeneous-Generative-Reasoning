@@ -2,6 +2,14 @@
   <img src="assets/hgr-logo.svg" width="760" alt="HGR - Heterogeneous Generative Reasoning. A pomegranate whose seeds form a network, with one lit route running through it.">
 </p>
 
+> Persephone left with the last of the light, and she did not look back. He was grateful for that. He could not have hidden his face.
+>
+> Then the dark came down and stayed. The rivers stopped. The trees let go of everything they had. He kept her place by the fire until there was no fire, and after that he kept it in the cold. Nothing has grown there since.
+>
+> They waited for him to curse her name. He only ever said it softly, the way you carry a flame through wind. Somewhere it is spring, he told them, and she is standing in it. Let it be long. Let the ground be kind to her feet. Let her never know how dark it got here.
+>
+> He loves her still. It is the one thing the winter could not kill.
+
 <p align="center"><em>When Persephone rises, the dead ground turns green again.</em></p>
 
 In the myth, Demeter's grief for her daughter freezes the world while Persephone is held in the underworld, and her return each spring brings it back to life. HGR is built around that turn from dormancy to life. Models go cold when a quota is spent, a provider goes dark when it rate-limits, and the work would stall there. The orchestrator is the return: it wakes another model, reroutes the task, and keeps the season turning.
@@ -178,26 +186,6 @@ node engine/consensus.mjs --brief brief.txt --lanes patch,tests,fast --mission d
 - **Domain rules** match on model names. A model that matches no pattern counts as fit for both domains.
 - `pool_status.json` and `free_models.json` are snapshots. They record what was true when written, not live state. Re-check a provider before trusting its listed status.
 - Salaries and pool limits in `models.json` are calibrated from observed quota. They need re-calibration per account and over time.
-
-## The descent
-
-She did not say goodbye. The dead never do.
-
-It began with the birds. They stopped in the middle of a note, all of them at once, and in that silence every flower in the field turned its face to the ground, as if listening for footsteps below. She was already walking. The narcissus went black in her hair. Six seeds lay in her like six small coals, and each one knew the way home.
-
-The earth opened without a sound. It had been practicing.
-
-Her mother reached the place by nightfall and dug until her fingers were bone. She called the name into the hole until it was no longer a name, only a noise that an animal makes. What came back up was not an answer. It was the cold.
-
-Then the light went, field by field. The rivers stopped with their mouths open. The orchards stood like hands thrust up from graves. In the houses they burned the chairs, then the doors, then the cradles, and when there was nothing left to burn they sat in the dark and counted each other breathing, and every night the count came out smaller.
-
-Below, she took her seat beside the king. The crown they gave her there had never been alive. The shades came to her in their thousands and held up their empty hands, and she looked at them the way winter looks at a field.
-
-She does not weep anymore. That was the last warm thing in her, and she left it at the gate.
-
-Above, one voice after another falls silent. Somewhere a last lamp gutters, and whoever is holding it whispers that spring always comes.
-
-Nothing in the dark agrees.
 
 ## Acknowledgements
 
